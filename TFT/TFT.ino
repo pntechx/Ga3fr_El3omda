@@ -156,8 +156,8 @@ SystemMode         CurrentMode   = MODE_NONE;    // المود الجانبي ا
 ThreePhaseSubMode  Active3PhMode = MOD_3PH_NONE; // مود الـ 3-Phase الفعال (0=NONE .. 4=SQ120)
 SinglePhaseSubMode Active1PhMode = MOD_1PH_NONE; // مود الـ 1-Phase الفعال (0=NONE .. 3=SQUARE)
 uint8_t            SinglePhMask  = 0x03;         // قناع الفازات المختارة في 1-Phase (bit0=A, bit1=B, bit2=C)
-bool               RunningIn1Ph  = false;        // هل التشغيل الحالي في وضع 1-Phase
-bool               SystemRunning = false;        // حالة تشغيل السيستم (false = متوقف, true = يعمل)
+bool               Running3Ph    = false;        // حالة تشغيل وضع الـ 3-Phase
+bool               Running1Ph    = false;        // حالة تشغيل وضع الـ 1-Phase
 int               ForceStart    = 1;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
 bool              ToastActive   = false;        // حالة ظهور رسالة الخطأ العائمة
 unsigned long     ToastExpireMs = 0;            // وقت اختفاء رسالة الخطأ العائمة (ms)
@@ -251,6 +251,7 @@ void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Mai
 void drawThreePhaseCards();
 void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* Title, bool IsOn);
 void drawThreePhaseBottomButtons();
+void drawSinglePhaseBottomButtons();
 void drawGreenActionButton(const char* Label);
 void updateMeasureValues();
 void drawPlaceholderPanel(const char* Title);
@@ -297,8 +298,8 @@ void loadSettingsFromEeprom() {
   SettingsPrefs.end();
 
   // أمان: لا يُحفظ التشغيل أبداً ويبدأ الإنفرتر متوقفاً دائماً بعد أي Reset
-  SystemRunning = false;
-  RunningIn1Ph  = false;
+  Running3Ph = false;
+  Running1Ph = false;
 }
 
 void saveSettingsToEeprom() {
@@ -363,8 +364,8 @@ void resetSettingsToDefault() {
   SoftStartSec       = 2;
   BrakingSec         = 2;
   VfModeEnabled      = false;
-  SystemRunning      = false;
-  RunningIn1Ph       = false;
+  Running3Ph         = false;
+  Running1Ph         = false;
 
   sendControlPacket(-1);
   sendSettingPacket();
@@ -435,7 +436,7 @@ void sendControlPacket(int ConfigIdx) {
 
   char Packet[64];
   snprintf(Packet, sizeof(Packet), "CTRL,RUN=%d,MODE=%d,MOD=%d,FREQ=%ld",
-           SystemRunning ? 1 : 0, (int)Active3PhMode, ModVal, FreqVal);
+           Running3Ph ? 1 : 0, (int)Active3PhMode, ModVal, FreqVal);
 
   Serial2.println(Packet);
   Serial.println(Packet);
@@ -447,7 +448,7 @@ void send1PhControlPacket(int ConfigIdx) {
 
   char Packet[64];
   snprintf(Packet, sizeof(Packet), "1PH,RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
-           SystemRunning ? 1 : 0, (int)Active1PhMode, (int)SinglePhMask, ModVal, FreqVal);
+           Running1Ph ? 1 : 0, (int)Active1PhMode, (int)SinglePhMask, ModVal, FreqVal);
 
   Serial2.println(Packet);
   Serial.println(Packet);
@@ -622,12 +623,12 @@ void updateNavBarStatusBanner() {
 }
 
 void forceSystemStopOnDisconnect() {
-  if (SystemRunning) {
-    SystemRunning = false;
-    RunningIn1Ph  = false;
-    if (CurrentPage == PAGE_MAIN &&
-        (CurrentMode == MODE_THREE_PHASE || CurrentMode == MODE_SINGLE_PHASE)) {
-      drawThreePhaseBottomButtons();
+  if (Running3Ph || Running1Ph) {
+    Running3Ph = false;
+    Running1Ph = false;
+    if (CurrentPage == PAGE_MAIN) {
+      if (CurrentMode == MODE_THREE_PHASE) drawThreePhaseBottomButtons();
+      else if (CurrentMode == MODE_SINGLE_PHASE) drawSinglePhaseBottomButtons();
     }
   }
 }
@@ -1033,7 +1034,7 @@ void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* 
   TftDisplay.fillTriangle(ArrowEndX - 9, ArrowY - 7, ArrowEndX - 9, ArrowY + 7, ArrowEndX, ArrowY, THEME_WHITE);
 }
 
-void drawThreePhaseBottomButtons() {
+void drawPhaseBottomButtons(bool IsModeRunning) {
   int Col1X = CONTENT_X;
   int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
 
@@ -1046,15 +1047,23 @@ void drawThreePhaseBottomButtons() {
   TftDisplay.drawString("Open Setting", Col1X + (MEAS_CARD_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2));
 
   // زرار Start / Stop System (يمين)
-  uint16_t SysBg     = SystemRunning ? THEME_BTN_RED    : THEME_BTN_GREEN;
-  uint16_t SysBorder = SystemRunning ? THEME_RED_BORDER : THEME_BTN_BORDER;
-  const char* SysLabel = SystemRunning ? "Stop System" : "Start System";
+  uint16_t SysBg     = IsModeRunning ? THEME_BTN_RED    : THEME_BTN_GREEN;
+  uint16_t SysBorder = IsModeRunning ? THEME_RED_BORDER : THEME_BTN_BORDER;
+  const char* SysLabel = IsModeRunning ? "Stop System" : "Start System";
 
   TftDisplay.fillRoundRect(Col2X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, SysBg);
   TftDisplay.drawRoundRect(Col2X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, SysBorder);
   TftDisplay.setTextColor(THEME_WHITE, SysBg);
   TftDisplay.drawString(SysLabel, Col2X + (MEAS_CARD_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2));
   TftDisplay.setFreeFont(NULL);
+}
+
+void drawThreePhaseBottomButtons() {
+  drawPhaseBottomButtons(Running3Ph);
+}
+
+void drawSinglePhaseBottomButtons() {
+  drawPhaseBottomButtons(Running1Ph);
 }
 
 void drawThreePhaseCards() {
@@ -1121,7 +1130,7 @@ void drawSinglePhaseCards() {
   drawSinglePhaseSelectorCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H);
   drawThreePhaseCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "Square",   (Active1PhMode == MOD_1PH_SQUARE));
 
-  drawThreePhaseBottomButtons();
+  drawSinglePhaseBottomButtons();
 }
 
 // دالة لتحديث قيم القياسات فقط بدون إعادة رسم الشاشة (للاستخدام مع الـ Communication لاحقاً)
@@ -1240,7 +1249,8 @@ void drawScopePage() {
   TftDisplay.fillScreen(THEME_BG_DARK);
   drawNavBar("Oscilloscope");
 
-  bool Is1Ph = RunningIn1Ph || (CurrentMode == MODE_SINGLE_PHASE && !SystemRunning);
+  bool IsAnyRunning = (Running3Ph || Running1Ph);
+  bool Is1Ph        = Running1Ph;
 
   // --- 1. صندوق رسم الموجة المتوقعة (يسار) ---
   const int PlotX = 10;
@@ -1253,14 +1263,15 @@ void drawScopePage() {
 
   TftDisplay.setTextDatum(TL_DATUM);
   TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
-  TftDisplay.drawString(Is1Ph ? "Expected 1-Ph Output" : "Expected 3-Ph Output", PlotX + 10, PlotY + 6, 2);
+  TftDisplay.drawString(IsAnyRunning ? (Is1Ph ? "Expected 1-Ph Output" : "Expected 3-Ph Output") : "Oscilloscope Output",
+                        PlotX + 10, PlotY + 6, 2);
 
   // حالة التشغيل RUN / STOP أعلى يمين الرسم
-  uint16_t RunBg = SystemRunning ? THEME_BTN_GREEN : THEME_BTN_RED;
+  uint16_t RunBg = IsAnyRunning ? THEME_BTN_GREEN : THEME_BTN_RED;
   TftDisplay.fillRoundRect(PlotX + PlotW - 58, PlotY + 5, 50, 18, 5, RunBg);
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(THEME_WHITE, RunBg);
-  TftDisplay.drawString(SystemRunning ? "RUN" : "STOP", PlotX + PlotW - 33, PlotY + 14, 2);
+  TftDisplay.drawString(IsAnyRunning ? "RUN" : "STOP", PlotX + PlotW - 33, PlotY + 14, 2);
 
   int InnerX = PlotX + 10;
   int InnerW = PlotW - 20;
@@ -1278,89 +1289,96 @@ void drawScopePage() {
   int ActiveCfgIdx = Is1Ph ? ((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode + 3) : 4)
                            : ((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : 1);
   ThreePhaseConfig& Cfg = getModConfig(ActiveCfgIdx);
-  float ModRatio = Cfg.ModIndex / 100.0f;
-  int CarrierCycles = map(Cfg.SwitchFreqHz, 100, 60000, 8, 36);
-  CarrierCycles = constrain(CarrierCycles, 8, 36);
 
-  if (Is1Ph) {
-    int PrevY = MidY;
-    for (int Px = 0; Px < InnerW; Px++) {
-      float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
-      float NormOut  = 0.0f;
-      float RefWave  = ModRatio * sinf(PhaseRad);
-
-      if (Active1PhMode == MOD_1PH_UNIPOLAR) {
-        float TriPos = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-        float Tri    = (TriPos < 0.5f) ? (TriPos * 2.0f) : ((1.0f - TriPos) * 2.0f);
-        if (ModRatio >= 0.02f) {
-          NormOut = (RefWave >= 0.0f) ? ((RefWave >= Tri) ? 0.90f : 0.0f) : ((-RefWave >= Tri) ? -0.90f : 0.0f);
-        }
-      } else if (Active1PhMode == MOD_1PH_SQUARE) {
-        float Env = (sinf(PhaseRad) >= 0.0f) ? 0.85f : -0.85f;
-        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-        NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
-      } else {
-        float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
-        NormOut = (ModRatio < 0.02f) ? 0.0f : ((RefWave >= Tri) ? 0.90f : -0.90f);
-      }
-
-      int CurX = InnerX + Px;
-      int CurY = MidY - (int)(NormOut * AmpMax);
-      if (Px > 0) {
-        if (CurY != PrevY) TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_SKY_BLUE);
-        else               TftDisplay.drawPixel(CurX, CurY, THEME_SKY_BLUE);
-        if (Active1PhMode != MOD_1PH_SQUARE) {
-          TftDisplay.drawPixel(CurX, MidY - (int)(RefWave * AmpMax * 0.85f), THEME_BTN_GREEN);
-        }
-      }
-      PrevY = CurY;
-    }
+  if (!IsAnyRunning) {
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+    TftDisplay.drawString("Start System to display", PlotX + (PlotW / 2), MidY - 14, 4);
   } else {
-    // 3-Phase: رسم PWM للفازة A + موجات المرجع للـ 3 فازات حسب الاتجاه
-    float ShiftB = (PhaseDirection == 1) ? (-2.0f * PI / 3.0f) : (2.0f * PI / 3.0f);
-    float ShiftC = -ShiftB;
-    int PrevY = MidY;
-    int PrevYa = MidY, PrevYb = MidY, PrevYc = MidY;
+    float ModRatio = Cfg.ModIndex / 100.0f;
+    int CarrierCycles = map(Cfg.SwitchFreqHz, 100, 60000, 8, 36);
+    CarrierCycles = constrain(CarrierCycles, 8, 36);
 
-    for (int Px = 0; Px < InnerW; Px++) {
-      float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
-      float NormOut  = 0.0f;
+    if (Is1Ph) {
+      int PrevY = MidY;
+      for (int Px = 0; Px < InnerW; Px++) {
+        float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
+        float NormOut  = 0.0f;
+        float RefWave  = ModRatio * sinf(PhaseRad);
 
-      if (Active3PhMode == MOD_3PH_SVM) {
-        float Ref = constrain(ModRatio * (sinf(PhaseRad) + (1.0f / 6.0f) * sinf(3.0f * PhaseRad)) * 1.15f, -1.0f, 1.0f);
-        float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
-        float Step = (fabsf(Ref) > fabsf(Tri)) ? ((Ref >= 0) ? 0.85f : -0.85f) : ((Ref >= 0) ? 0.35f : -0.35f);
-        NormOut = (ModRatio < 0.02f) ? 0.0f : Step;
-      } else if (Active3PhMode == MOD_3PH_SQ180) {
-        float Deg = (360.0f * Px) / (float)InnerW;
-        float Env = (Deg < 60.0f) ? 0.45f : ((Deg < 120.0f) ? 0.90f : ((Deg < 180.0f) ? 0.45f : ((Deg < 240.0f) ? -0.45f : ((Deg < 300.0f) ? -0.90f : -0.45f))));
-        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-        NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
-      } else if (Active3PhMode == MOD_3PH_SQ120) {
-        float Deg = (360.0f * Px) / (float)InnerW;
-        float Env = (Deg < 120.0f) ? 0.85f : ((Deg < 180.0f) ? 0.0f : ((Deg < 300.0f) ? -0.85f : 0.0f));
-        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-        NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
-      } else {
-        float Ref = ModRatio * sinf(PhaseRad);
-        float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
-        NormOut = (ModRatio < 0.02f) ? 0.0f : ((Ref >= Tri) ? 0.90f : -0.90f);
+        if (Active1PhMode == MOD_1PH_UNIPOLAR) {
+          float TriPos = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+          float Tri    = (TriPos < 0.5f) ? (TriPos * 2.0f) : ((1.0f - TriPos) * 2.0f);
+          if (ModRatio >= 0.02f) {
+            NormOut = (RefWave >= 0.0f) ? ((RefWave >= Tri) ? 0.90f : 0.0f) : ((-RefWave >= Tri) ? -0.90f : 0.0f);
+          }
+        } else if (Active1PhMode == MOD_1PH_SQUARE) {
+          float Env = (sinf(PhaseRad) >= 0.0f) ? 0.85f : -0.85f;
+          float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+          NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+        } else {
+          float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+          NormOut = (ModRatio < 0.02f) ? 0.0f : ((RefWave >= Tri) ? 0.90f : -0.90f);
+        }
+
+        int CurX = InnerX + Px;
+        int CurY = MidY - (int)(NormOut * AmpMax);
+        if (Px > 0) {
+          if (CurY != PrevY) TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_SKY_BLUE);
+          else               TftDisplay.drawPixel(CurX, CurY, THEME_SKY_BLUE);
+          if (Active1PhMode != MOD_1PH_SQUARE) {
+            TftDisplay.drawPixel(CurX, MidY - (int)(RefWave * AmpMax * 0.85f), THEME_BTN_GREEN);
+          }
+        }
+        PrevY = CurY;
       }
+    } else {
+      // 3-Phase: رسم PWM للفازة A + موجات المرجع للـ 3 فازات حسب الاتجاه
+      float ShiftB = (PhaseDirection == 1) ? (-2.0f * PI / 3.0f) : (2.0f * PI / 3.0f);
+      float ShiftC = -ShiftB;
+      int PrevY = MidY;
+      int PrevYa = MidY, PrevYb = MidY, PrevYc = MidY;
 
-      int CurX  = InnerX + Px;
-      int CurY  = MidY - (int)(NormOut * AmpMax);
-      int CurYa = MidY - (int)(ModRatio * sinf(PhaseRad) * AmpMax * 0.85f);
-      int CurYb = MidY - (int)(ModRatio * sinf(PhaseRad + ShiftB) * AmpMax * 0.85f);
-      int CurYc = MidY - (int)(ModRatio * sinf(PhaseRad + ShiftC) * AmpMax * 0.85f);
+      for (int Px = 0; Px < InnerW; Px++) {
+        float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
+        float NormOut  = 0.0f;
 
-      if (Px > 0) {
-        if (CurY != PrevY) TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_MUTED_BLUE);
-        else               TftDisplay.drawPixel(CurX, CurY, THEME_MUTED_BLUE);
-        TftDisplay.drawLine(CurX - 1, PrevYa, CurX, CurYa, THEME_SKY_BLUE);
-        TftDisplay.drawLine(CurX - 1, PrevYb, CurX, CurYb, THEME_BTN_GREEN);
-        TftDisplay.drawLine(CurX - 1, PrevYc, CurX, CurYc, THEME_CYAN_LIGHT);
+        if (Active3PhMode == MOD_3PH_SVM) {
+          float Ref = constrain(ModRatio * (sinf(PhaseRad) + (1.0f / 6.0f) * sinf(3.0f * PhaseRad)) * 1.15f, -1.0f, 1.0f);
+          float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+          float Step = (fabsf(Ref) > fabsf(Tri)) ? ((Ref >= 0) ? 0.85f : -0.85f) : ((Ref >= 0) ? 0.35f : -0.35f);
+          NormOut = (ModRatio < 0.02f) ? 0.0f : Step;
+        } else if (Active3PhMode == MOD_3PH_SQ180) {
+          float Deg = (360.0f * Px) / (float)InnerW;
+          float Env = (Deg < 60.0f) ? 0.45f : ((Deg < 120.0f) ? 0.90f : ((Deg < 180.0f) ? 0.45f : ((Deg < 240.0f) ? -0.45f : ((Deg < 300.0f) ? -0.90f : -0.45f))));
+          float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+          NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+        } else if (Active3PhMode == MOD_3PH_SQ120) {
+          float Deg = (360.0f * Px) / (float)InnerW;
+          float Env = (Deg < 120.0f) ? 0.85f : ((Deg < 180.0f) ? 0.0f : ((Deg < 300.0f) ? -0.85f : 0.0f));
+          float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+          NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+        } else {
+          float Ref = ModRatio * sinf(PhaseRad);
+          float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+          NormOut = (ModRatio < 0.02f) ? 0.0f : ((Ref >= Tri) ? 0.90f : -0.90f);
+        }
+
+        int CurX  = InnerX + Px;
+        int CurY  = MidY - (int)(NormOut * AmpMax);
+        int CurYa = MidY - (int)(ModRatio * sinf(PhaseRad) * AmpMax * 0.85f);
+        int CurYb = MidY - (int)(ModRatio * sinf(PhaseRad + ShiftB) * AmpMax * 0.85f);
+        int CurYc = MidY - (int)(ModRatio * sinf(PhaseRad + ShiftC) * AmpMax * 0.85f);
+
+        if (Px > 0) {
+          if (CurY != PrevY) TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_MUTED_BLUE);
+          else               TftDisplay.drawPixel(CurX, CurY, THEME_MUTED_BLUE);
+          TftDisplay.drawLine(CurX - 1, PrevYa, CurX, CurYa, THEME_SKY_BLUE);
+          TftDisplay.drawLine(CurX - 1, PrevYb, CurX, CurYb, THEME_BTN_GREEN);
+          TftDisplay.drawLine(CurX - 1, PrevYc, CurX, CurYc, THEME_CYAN_LIGHT);
+        }
+        PrevY = CurY; PrevYa = CurYa; PrevYb = CurYb; PrevYc = CurYc;
       }
-      PrevY = CurY; PrevYa = CurYa; PrevYb = CurYb; PrevYc = CurYc;
     }
   }
 
@@ -1373,34 +1391,38 @@ void drawScopePage() {
   TftDisplay.fillRoundRect(InfoX, InfoY, InfoW, InfoH, 10, THEME_PANEL_BLUE);
   TftDisplay.drawRoundRect(InfoX, InfoY, InfoW, InfoH, 10, THEME_SKY_BLUE);
 
-  const char* ModeStr = "None";
-  if (Is1Ph) {
-    const char* M1[4] = { "None", "SPWM", "Unipol", "Square" };
-    ModeStr = M1[constrain((int)Active1PhMode, 0, 3)];
-  } else {
-    const char* M3[5] = { "None", "SVM", "SPWM", "SQ180", "SQ120" };
-    ModeStr = M3[constrain((int)Active3PhMode, 0, 4)];
+  const char* TypeStr = "---";
+  const char* ModeStr = "---";
+  const char* SeqStr  = "---";
+  char FswStr[16]  = "0 Hz";
+  char MaStr[12]   = "0%";
+  char FoutStr[12] = "0 Hz";
+
+  if (IsAnyRunning) {
+    TypeStr = Is1Ph ? "1-Ph" : "3-Ph";
+    if (Is1Ph) {
+      const char* M1[4] = { "None", "SPWM", "Unipol", "Square" };
+      ModeStr = M1[constrain((int)Active1PhMode, 0, 3)];
+      SeqStr  = ((((SinglePhMask & 1)?1:0)+((SinglePhMask & 2)?1:0)+((SinglePhMask & 4)?1:0)) >= 2) ? "H-Brdg" : "Half";
+    } else {
+      const char* M3[5] = { "None", "SVM", "SPWM", "SQ180", "SQ120" };
+      ModeStr = M3[constrain((int)Active3PhMode, 0, 4)];
+      SeqStr  = (PhaseDirection == 1) ? "A-B-C" : "A-C-B";
+    }
+    if (Cfg.SwitchFreqHz >= 1000) snprintf(FswStr, sizeof(FswStr), "%.1fkHz", Cfg.SwitchFreqHz / 1000.0f);
+    else                          snprintf(FswStr, sizeof(FswStr), "%ldHz", Cfg.SwitchFreqHz);
+    snprintf(MaStr, sizeof(MaStr), "%d%%", Cfg.ModIndex);
+    snprintf(FoutStr, sizeof(FoutStr), "%dHz", OutputFreqHz);
   }
-
-  char FswStr[16];
-  if (Cfg.SwitchFreqHz >= 1000) snprintf(FswStr, sizeof(FswStr), "%.1fkHz", Cfg.SwitchFreqHz / 1000.0f);
-  else                          snprintf(FswStr, sizeof(FswStr), "%ldHz", Cfg.SwitchFreqHz);
-
-  char MaStr[12], FoutStr[12];
-  snprintf(MaStr, sizeof(MaStr), "%d%%", Cfg.ModIndex);
-  snprintf(FoutStr, sizeof(FoutStr), "%dHz", OutputFreqHz);
-
-  const char* SeqStr = Is1Ph ? ((((SinglePhMask & 1)?1:0)+((SinglePhMask & 2)?1:0)+((SinglePhMask & 4)?1:0)) >= 2 ? "H-Brdg" : "Half")
-                             : ((PhaseDirection == 1) ? "A-B-C" : "A-C-B");
 
   struct RowItem { const char* K; const char* V; };
   RowItem Rows[6] = {
-    { "Type", Is1Ph ? "1-Ph" : "3-Ph" },
+    { "Type", TypeStr },
     { "Mode", ModeStr },
     { "ma",   MaStr },
     { "Fsw",  FswStr },
     { "Fout", FoutStr },
-    { Is1Ph ? "Topo" : "Seq", SeqStr }
+    { (IsAnyRunning && Is1Ph) ? "Topo" : "Seq", SeqStr }
   };
 
   for (int i = 0; i < 6; i++) {
@@ -1427,8 +1449,7 @@ void drawScopePage() {
   int ColStep = InfoW / 3;
   for (int i = 0; i < 3; i++) {
     int Cx = InfoX + (ColStep * i) + (ColStep / 2);
-    bool PhActive = Is1Ph ? ((Active1PhMode != MOD_1PH_NONE) && ((SinglePhMask & (1 << i)) != 0))
-                          : (Active3PhMode != MOD_3PH_NONE);
+    bool PhActive = IsAnyRunning && (Is1Ph ? ((SinglePhMask & (1 << i)) != 0) : true);
     uint16_t DotCol = PhActive ? THEME_BTN_GREEN : THEME_BTN_RED;
     TftDisplay.fillCircle(Cx, PhBoxY + 38, 10, DotCol);
     TftDisplay.drawCircle(Cx, PhBoxY + 38, 10, THEME_WHITE);
@@ -2168,7 +2189,8 @@ void updateSimulatedRamp() {
   static int           PrevDir      = 1;
   unsigned long        Now          = millis();
 
-  if (SystemRunning && !PrevRunning) {
+  bool AnyRunning = (Running3Ph || Running1Ph);
+  if (AnyRunning && !PrevRunning) {
     LastSimMs       = Now;
     ReversingActive = false;
     if (SoftStartSec <= 0) {
@@ -2177,7 +2199,7 @@ void updateSimulatedRamp() {
     } else {
       strcpy(RampStateText, "STARTING");
     }
-  } else if (!SystemRunning && PrevRunning) {
+  } else if (!AnyRunning && PrevRunning) {
     LastSimMs       = Now;
     ReversingActive = false;
     if (BrakingSec <= 0 || SimGain <= 0.0f) {
@@ -2186,14 +2208,14 @@ void updateSimulatedRamp() {
     } else {
       strcpy(RampStateText, "BRAKING");
     }
-  } else if (SystemRunning && PhaseDirection != PrevDir) {
+  } else if (AnyRunning && PhaseDirection != PrevDir) {
     LastSimMs = Now;
     if (BrakingSec > 0 || SoftStartSec > 0) {
       ReversingActive = true;
       strcpy(RampStateText, "REVERSING");
     }
   }
-  PrevRunning = SystemRunning;
+  PrevRunning = AnyRunning;
   PrevDir     = PhaseDirection;
 
   if (Now - LastSimMs < 100UL) return;
@@ -2344,11 +2366,11 @@ void loop() {
           if (Changed) {
             markSettingsDirty();
             if (ActiveModIdx <= 3) {
-              if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1) && (!SystemRunning || !RunningIn1Ph)) {
+              if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1) && !Running1Ph) {
                 sendControlPacket(ActiveModIdx);
               }
             } else {
-              if (Active1PhMode == (SinglePhaseSubMode)(ActiveModIdx - 3) && (!SystemRunning || RunningIn1Ph)) {
+              if (Active1PhMode == (SinglePhaseSubMode)(ActiveModIdx - 3) && !Running3Ph) {
                 send1PhControlPacket(ActiveModIdx - 4);
               }
             }
@@ -2501,10 +2523,11 @@ void loop() {
               navigateTo(PAGE_1PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
-              if (!SystemRunning) {
-                if (ForceStart == 1) {
-                  SystemRunning = true;
-                  RunningIn1Ph  = false;
+              if (!Running3Ph) {
+                if (Running1Ph) {
+                  showErrorToast("Stop 1-Phase First");
+                } else if (ForceStart == 1) {
+                  Running3Ph = true;
                   sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                   drawThreePhaseBottomButtons();
                 } else if (!UartConnected) {
@@ -2516,19 +2539,13 @@ void loop() {
                 } else if (Active3PhMode == MOD_3PH_NONE) {
                   showErrorToast("Select a Mode");
                 } else {
-                  SystemRunning = true;
-                  RunningIn1Ph  = false;
+                  Running3Ph = true;
                   sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                   drawThreePhaseBottomButtons();
                 }
               } else {
-                SystemRunning = false;
-                if (RunningIn1Ph) {
-                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
-                } else {
-                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
-                }
-                RunningIn1Ph = false;
+                Running3Ph = false;
+                sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                 drawThreePhaseBottomButtons();
               }
             } else {
@@ -2556,11 +2573,11 @@ void loop() {
                   if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
                       TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
-                    if (Active3PhMode == MOD_3PH_NONE && !RunningIn1Ph) {
-                      SystemRunning = false;
+                    if (Active3PhMode == MOD_3PH_NONE) {
+                      Running3Ph = false;
                     }
                     markSettingsDirty();
-                    if (!SystemRunning || !RunningIn1Ph) {
+                    if (!Running1Ph) {
                       sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                     }
                     drawThreePhaseCards();
@@ -2587,12 +2604,13 @@ void loop() {
               navigateTo(PAGE_1PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
-              if (!SystemRunning) {
-                if (ForceStart == 1) {
-                  SystemRunning = true;
-                  RunningIn1Ph  = true;
+              if (!Running1Ph) {
+                if (Running3Ph) {
+                  showErrorToast("Stop 3-Phase First");
+                } else if (ForceStart == 1) {
+                  Running1Ph = true;
                   send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
-                  drawThreePhaseBottomButtons();
+                  drawSinglePhaseBottomButtons();
                 } else if (!UartConnected) {
                   showErrorToast("UART Disconnected");
                 } else if (RemoteUsbMode) {
@@ -2604,25 +2622,19 @@ void loop() {
                 } else if (SinglePhMask == 0) {
                   showErrorToast("Select 1 or 2 Ph");
                 } else {
-                  SystemRunning = true;
-                  RunningIn1Ph  = true;
+                  Running1Ph = true;
                   send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
-                  drawThreePhaseBottomButtons();
+                  drawSinglePhaseBottomButtons();
                 }
               } else {
-                SystemRunning = false;
-                if (RunningIn1Ph) {
-                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
-                } else {
-                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
-                }
-                RunningIn1Ph = false;
-                drawThreePhaseBottomButtons();
+                Running1Ph = false;
+                send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+                drawSinglePhaseBottomButtons();
               }
             } else if (TouchX >= Col1X && TouchX <= (Col1X + MEAS_CARD_W) &&
                        TouchY >= Row2Y && TouchY <= (Row2Y + MEAS_CARD_H)) {
               // كارد Phase (اختيار A / B / C بحد أقصى فازتين، ومقفل أثناء التشغيل)
-              if (SystemRunning) {
+              if (Running1Ph) {
                 showErrorToast("Stop System First");
               } else if (TouchY >= (Row2Y + 36)) {
                 int ColStep = MEAS_CARD_W / 3;
@@ -2663,12 +2675,11 @@ void loop() {
                   if (TouchX >= (Cards1Ph[Index].X + 14) && TouchX <= (Cards1Ph[Index].X + 98) &&
                       TouchY >= (Cards1Ph[Index].Y + 54) && TouchY <= (Cards1Ph[Index].Y + 80)) {
                     Active1PhMode = (Active1PhMode == Cards1Ph[Index].Mode) ? MOD_1PH_NONE : Cards1Ph[Index].Mode;
-                    if (Active1PhMode == MOD_1PH_NONE && RunningIn1Ph) {
-                      SystemRunning = false;
-                      RunningIn1Ph  = false;
+                    if (Active1PhMode == MOD_1PH_NONE) {
+                      Running1Ph = false;
                     }
                     markSettingsDirty();
-                    if (!SystemRunning || RunningIn1Ph) {
+                    if (!Running3Ph) {
                       send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
                     }
                     drawSinglePhaseCards();
