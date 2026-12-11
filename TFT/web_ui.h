@@ -59,7 +59,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
   .toggle:not(.on)::after{left:3px}
   .arrow-btn{width:38px;height:32px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:22px;color:#fff;font-weight:900;background:var(--bg);border:1px solid var(--sky);border-radius:8px}
   .ph-row{display:flex;justify-content:space-around;align-items:center;flex:1;padding:6px 0}
-  .ph-item{display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer}
+  .ph-item{display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;padding:4px 10px;border-radius:8px}
   .ph-box{width:30px;height:30px;border-radius:7px;background:var(--bg);border:1.5px solid var(--sky);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:900;color:#fff}
   .ph-box.chk{background:var(--green);border-color:#fff}
   .ph-lbl{font-size:16px;font-weight:800;color:var(--cyan)}
@@ -77,7 +77,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
   .slider-box{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:10px}
   .slider-top{display:flex;justify-content:space-between;font-size:14px;font-weight:700}
   .slider-top span:first-child{color:var(--cyan)}
-  input[type=range]{width:100%;height:28px;accent-color:var(--green);cursor:pointer;margin:0}
+  input[type=range]{width:100%;height:28px;accent-color:var(--green);cursor:pointer;margin:0;touch-action:none}
   .set-top{flex:1;display:flex;gap:12px;min-height:0}
   .set-bot{display:flex;gap:12px;align-items:stretch;flex-shrink:0}
   .seq-card{flex:0.85;min-width:190px}
@@ -190,21 +190,41 @@ const TEAMS = [
   "Yasser Elbahrawy  -  Shrief Elkholy"
 ];
 
-let ws;
+let ws, dragLockUntil=0, sendT=null, lastSendMs=0;
 function connectWS(){
-  ws = new WebSocket('ws://'+location.hostname+':81/');
-  ws.onmessage = e => {
-    if(e.data.startsWith('ERR:')){ showToast(e.data.slice(4)); return; }
-    try{
-      Object.assign(S, JSON.parse(e.data));
-      updateUI();
-    }catch(_){}
-  };
-  ws.onclose = () => setTimeout(connectWS, 1500);
+  try{
+    ws = new WebSocket('ws://'+location.hostname+':81/');
+    ws.onopen = () => { fetch('/state').then(r=>r.json()).then(d=>{ Object.assign(S,d); updateUI(); }).catch(()=>{}); };
+    ws.onmessage = e => {
+      if(e.data.startsWith('ERR:')){ showToast(e.data.slice(4)); return; }
+      try{
+        Object.assign(S, JSON.parse(e.data));
+        updateUI();
+      }catch(_){}
+    };
+    ws.onclose = () => setTimeout(connectWS, 1500);
+  }catch(_){}
 }
 connectWS();
 
-function send(cmd){ if(ws && ws.readyState===1) ws.send(cmd); }
+function send(cmd){
+  if(ws && ws.readyState===1){ ws.send(cmd); return; }
+  fetch('/cmd?c='+encodeURIComponent(cmd)).then(r=>r.json()).then(d=>{
+    if(d.errMsg){ showToast(d.errMsg); return; }
+    Object.assign(S, d); updateUI();
+  }).catch(()=>{});
+}
+function sendThrottled(cmd){
+  const now=Date.now();
+  clearTimeout(sendT);
+  if(now-lastSendMs>=70){ lastSendMs=now; send(cmd); }
+  else { sendT=setTimeout(()=>{ lastSendMs=Date.now(); send(cmd); }, 70-(now-lastSendMs)); }
+}
+setInterval(()=>{
+  if(!ws || ws.readyState!==1){
+    fetch('/state').then(r=>r.json()).then(d=>{ Object.assign(S,d); updateUI(); }).catch(()=>{});
+  }
+}, 500);
 
 function showToast(msg){
   document.getElementById('toastMsg').textContent = msg;
@@ -352,23 +372,27 @@ function seqDiagramSvg(){
   </svg>`;
 }
 
-function onModInput(idx, modVal, fswVal){
+function onModInput(idx, modVal, fswVal, final){
+  dragLockUntil = Date.now() + (final ? 250 : 600);
   const cfg = idx>=4 ? S.cfg1[idx-4] : S.cfg3[idx];
   cfg[0] = parseInt(modVal); cfg[1] = parseInt(fswVal);
   const lm=document.getElementById('lblMod'), lf=document.getElementById('lblFsw');
   if(lm) lm.textContent = cfg[0]+'%';
   if(lf) lf.textContent = cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz';
   drawWaveCanvas('modC', idx);
-  send(`CMD:CFG:${idx}:${cfg[0]}:${cfg[1]}`);
+  if(final) send(`CMD:CFG:${idx}:${cfg[0]}:${cfg[1]}`);
+  else sendThrottled(`CMD:CFG:${idx}:${cfg[0]}:${cfg[1]}`);
 }
 
-function onOutFreqInput(val, is1ph){
+function onOutFreqInput(val, is1ph, final){
+  dragLockUntil = Date.now() + (final ? 250 : 600);
   S.fout = parseInt(val);
   const l1=document.getElementById('lblFoutH'), l2=document.getElementById('lblFoutB');
   if(l1) l1.textContent = S.fout+' Hz';
   if(l2) l2.textContent = S.fout+' Hz';
   draw3PhWave(is1ph?'w1':'w3', is1ph);
-  send(`CMD:OUT:${S.fout}:${S.dir}`);
+  if(final) send(`CMD:OUT:${S.fout}:${S.dir}`);
+  else sendThrottled(`CMD:OUT:${S.fout}:${S.dir}`);
 }
 
 function render(){
@@ -433,9 +457,9 @@ function render(){
       <div class="plot-box"><div class="plot-hdr"><span>Expected Phase Output (Van)</span></div><canvas id="modC"></canvas></div>
       <div class="sliders-row">
         <div class="slider-box"><div class="slider-top"><span>Mod Index</span><span id="lblMod">${cfg[0]}%</span></div>
-          <input id="rngMod" type="range" min="0" max="100" value="${cfg[0]}" oninput="onModInput(${idx},this.value,document.getElementById('rngFsw').value)"></div>
+          <input id="rngMod" type="range" min="0" max="100" value="${cfg[0]}" ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onModInput(${idx},this.value,document.getElementById('rngFsw').value,false)" onchange="onModInput(${idx},this.value,document.getElementById('rngFsw').value,true)"></div>
         <div class="slider-box"><div class="slider-top"><span>Sw. Freq</span><span id="lblFsw">${fTxt}</span></div>
-          <input id="rngFsw" type="range" min="100" max="60000" step="100" value="${cfg[1]}" oninput="onModInput(${idx},document.getElementById('rngMod').value,this.value)"></div>
+          <input id="rngFsw" type="range" min="100" max="60000" step="100" value="${cfg[1]}" ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onModInput(${idx},document.getElementById('rngMod').value,this.value,false)" onchange="onModInput(${idx},document.getElementById('rngMod').value,this.value,true)"></div>
       </div></div>`;
     drawWaveCanvas('modC', idx);
     return;
@@ -450,7 +474,7 @@ function render(){
       </div>
       <div class="set-bot">
         <div class="slider-box"><div class="slider-top"><span>Output Freq</span><span id="lblFoutB">${S.fout} Hz</span></div>
-          <input id="rngFout" type="range" min="1" max="200" value="${S.fout}" oninput="onOutFreqInput(this.value,false)"></div>
+          <input id="rngFout" type="range" min="1" max="200" value="${S.fout}" ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onOutFreqInput(this.value,false,false)" onchange="onOutFreqInput(this.value,false,true)"></div>
         <div class="${S.dir===1?'btn-green':'btn-red'}" style="flex:0.75;min-height:54px" onclick="send('CMD:OUT:${S.fout}:${S.dir===1?-1:1}')">Reverse Sequence (${S.dir===1?'A-B-C':'A-C-B'})</div>
       </div></div>`;
     draw3PhWave('w3', false);
@@ -473,7 +497,7 @@ function render(){
       </div>
       <div class="set-bot">
         <div class="slider-box"><div class="slider-top"><span>Output Freq</span><span id="lblFoutB">${S.fout} Hz</span></div>
-          <input id="rngFout" type="range" min="1" max="200" value="${S.fout}" oninput="onOutFreqInput(this.value,true)"></div>
+          <input id="rngFout" type="range" min="1" max="200" value="${S.fout}" ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onOutFreqInput(this.value,true,false)" onchange="onOutFreqInput(this.value,true,true)"></div>
       </div></div>`;
     draw3PhWave('w1', true);
     return;
@@ -551,6 +575,7 @@ function render(){
 
 function updateUI(){
   updateNav();
+  if(Date.now()<dragLockUntil) return;
   if(page==='MAIN'&&tab==='MEAS'){
     const e1=document.getElementById('vVan');
     if(e1){
@@ -565,8 +590,8 @@ function updateUI(){
     const idx=parseInt(page.slice(1)), cfg=idx>=4?S.cfg1[idx-4]:S.cfg3[idx];
     const rm=document.getElementById('rngMod'), rf=document.getElementById('rngFsw');
     if(rm && rf){
-      if(document.activeElement!==rm) rm.value=cfg[0];
-      if(document.activeElement!==rf) rf.value=cfg[1];
+      rm.value=cfg[0];
+      rf.value=cfg[1];
       document.getElementById('lblMod').textContent=cfg[0]+'%';
       document.getElementById('lblFsw').textContent=cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz';
       drawWaveCanvas('modC', idx);
@@ -575,11 +600,20 @@ function updateUI(){
   }
   if(page==='SET3'||page==='SET1'){
     const rf=document.getElementById('rngFout');
-    if(rf && document.activeElement===rf){
-      document.getElementById('lblFoutH').textContent=S.fout+' Hz';
-      document.getElementById('lblFoutB').textContent=S.fout+' Hz';
-      document.getElementById('lblRamp').textContent=S.ramp+' '+S.pct+'%';
-      draw3PhWave(page==='SET1'?'w1':'w3', page==='SET1');
+    if(rf){
+      const lr=document.getElementById('lblRamp');
+      if(lr) lr.textContent=S.ramp+' '+S.pct+'%';
+      if(rf.value!=S.fout){
+        rf.value=S.fout;
+        document.getElementById('lblFoutH').textContent=S.fout+' Hz';
+        document.getElementById('lblFoutB').textContent=S.fout+' Hz';
+        draw3PhWave(page==='SET1'?'w1':'w3', page==='SET1');
+      }
+      if(page==='SET3'){
+        const seqTitle=document.querySelector('.seq-card .card-hdr');
+        const expected='Seq: '+(S.dir===1?'A -> B -> C':'A -> C -> B');
+        if(seqTitle && seqTitle.textContent!==expected){ render(); return; }
+      }
       return;
     }
   }

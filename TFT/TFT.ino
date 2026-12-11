@@ -2297,6 +2297,19 @@ bool isTouchInCircle(uint16_t TouchX, uint16_t TouchY, int CenterX, int CenterY,
 // =========================================================
 // 16B. خادم الويب والـ WebSocket لمزامنة الشاشة عبر Wi-Fi AP
 // =========================================================
+char LastHttpErr[64] = "";
+
+void sendWebErr(uint8_t ClientNum, const char* Msg) {
+  if (ClientNum == 255) {
+    strncpy(LastHttpErr, Msg, sizeof(LastHttpErr) - 1);
+    LastHttpErr[sizeof(LastHttpErr) - 1] = '\0';
+  } else {
+    char Buf[80];
+    snprintf(Buf, sizeof(Buf), "ERR:%s", Msg);
+    webSocket.sendTXT(ClientNum, Buf);
+  }
+}
+
 void buildStateJson(char* Buf, size_t BufLen) {
   snprintf(Buf, BufLen,
     "{\"run3\":%s,\"run1\":%s,\"m3\":%d,\"m1\":%d,\"mask1\":%d,"
@@ -2379,15 +2392,15 @@ void sendBmpImage(const uint16_t* Data, int W, int H) {
 void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
   if (strcmp(Cmd, "CMD:START3") == 0) {
     if (Running1Ph) {
-      webSocket.sendTXT(ClientNum, "ERR:Stop 1-Phase First");
+      sendWebErr(ClientNum, "Stop 1-Phase First");
     } else if (Active3PhMode == MOD_3PH_NONE) {
-      webSocket.sendTXT(ClientNum, "ERR:Select a Mode");
+      sendWebErr(ClientNum, "Select a Mode");
     } else if (ForceStart != 1 && !UartConnected) {
-      webSocket.sendTXT(ClientNum, "ERR:UART Disconnected");
+      sendWebErr(ClientNum, "UART Disconnected");
     } else if (ForceStart != 1 && RemoteUsbMode) {
-      webSocket.sendTXT(ClientNum, "ERR:In USB Mode");
+      sendWebErr(ClientNum, "In USB Mode");
     } else if (ForceStart != 1 && RemoteSysError) {
-      webSocket.sendTXT(ClientNum, "ERR:System Fault");
+      sendWebErr(ClientNum, "System Fault");
     } else {
       Running3Ph = true;
       sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
@@ -2405,17 +2418,17 @@ void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
 
   if (strcmp(Cmd, "CMD:START1") == 0) {
     if (Running3Ph) {
-      webSocket.sendTXT(ClientNum, "ERR:Stop 3-Phase First");
+      sendWebErr(ClientNum, "Stop 3-Phase First");
     } else if (Active1PhMode == MOD_1PH_NONE) {
-      webSocket.sendTXT(ClientNum, "ERR:Select 1Ph Mode");
+      sendWebErr(ClientNum, "Select 1Ph Mode");
     } else if (SinglePhMask == 0) {
-      webSocket.sendTXT(ClientNum, "ERR:Select 1 or 2 Ph");
+      sendWebErr(ClientNum, "Select 1 or 2 Ph");
     } else if (ForceStart != 1 && !UartConnected) {
-      webSocket.sendTXT(ClientNum, "ERR:UART Disconnected");
+      sendWebErr(ClientNum, "UART Disconnected");
     } else if (ForceStart != 1 && RemoteUsbMode) {
-      webSocket.sendTXT(ClientNum, "ERR:In USB Mode");
+      sendWebErr(ClientNum, "In USB Mode");
     } else if (ForceStart != 1 && RemoteSysError) {
-      webSocket.sendTXT(ClientNum, "ERR:System Fault");
+      sendWebErr(ClientNum, "System Fault");
     } else {
       Running1Ph = true;
       send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
@@ -2462,7 +2475,7 @@ void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
 
   if (sscanf(Cmd, "CMD:PH1:%d", &Val1) == 1) {
     if (Running1Ph) {
-      webSocket.sendTXT(ClientNum, "ERR:Stop System First");
+      sendWebErr(ClientNum, "Stop System First");
       return;
     }
     int PhIdx = constrain(Val1, 0, 2);
@@ -2472,7 +2485,7 @@ void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
     } else {
       int Count = ((SinglePhMask & 1) ? 1 : 0) + ((SinglePhMask & 2) ? 1 : 0) + ((SinglePhMask & 4) ? 1 : 0);
       if (Count >= 2) {
-        webSocket.sendTXT(ClientNum, "ERR:Max 2 Phases");
+        sendWebErr(ClientNum, "Max 2 Phases");
         return;
       }
       SinglePhMask |= (1 << PhIdx);
@@ -2572,6 +2585,27 @@ void setupWebServer() {
   webServer.on("/", HTTP_GET, []() {
     webServer.send_P(200, "text/html", WEB_UI_HTML);
   });
+  webServer.on("/state", HTTP_GET, []() {
+    char JsonBuf[512];
+    buildStateJson(JsonBuf, sizeof(JsonBuf));
+    webServer.send(200, "application/json", JsonBuf);
+  });
+  webServer.on("/cmd", HTTP_GET, []() {
+    LastHttpErr[0] = '\0';
+    if (webServer.hasArg("c")) {
+      String C = webServer.arg("c");
+      handleWebCommand(255, C.c_str());
+    }
+    if (LastHttpErr[0] != '\0') {
+      char ErrBuf[96];
+      snprintf(ErrBuf, sizeof(ErrBuf), "{\"errMsg\":\"%s\"}", LastHttpErr);
+      webServer.send(200, "application/json", ErrBuf);
+    } else {
+      char JsonBuf[512];
+      buildStateJson(JsonBuf, sizeof(JsonBuf));
+      webServer.send(200, "application/json", JsonBuf);
+    }
+  });
   webServer.on("/generate_204", HTTP_GET, redirectPortal);
   webServer.on("/hotspot-detect.html", HTTP_GET, redirectPortal);
   webServer.on("/connecttest.txt", HTTP_GET, redirectPortal);
@@ -2633,11 +2667,13 @@ void updateSimulatedRamp() {
   unsigned long        Now          = millis();
 
   bool AnyRunning = (Running3Ph || Running1Ph);
+  bool StateChanged = (AnyRunning != PrevRunning) || (AnyRunning && PhaseDirection != PrevDir);
   if (AnyRunning && !PrevRunning) {
     LastSimMs       = Now;
     ReversingActive = false;
     if (SoftStartSec <= 0) {
       SimGain = 1.0f;
+      RampPercent = 100;
       strcpy(RampStateText, "RUNNING");
     } else {
       strcpy(RampStateText, "STARTING");
@@ -2647,6 +2683,7 @@ void updateSimulatedRamp() {
     ReversingActive = false;
     if (BrakingSec <= 0 || SimGain <= 0.0f) {
       SimGain = 0.0f;
+      RampPercent = 0;
       strcpy(RampStateText, "IDLE");
     } else {
       strcpy(RampStateText, "BRAKING");
@@ -2660,6 +2697,10 @@ void updateSimulatedRamp() {
   }
   PrevRunning = AnyRunning;
   PrevDir     = PhaseDirection;
+  if (StateChanged) {
+    updateNavBarStatusBanner();
+    broadcastWebState();
+  }
 
   if (Now - LastSimMs < 100UL) return;
   float Dt = (Now - LastSimMs) / 1000.0f;
