@@ -989,7 +989,7 @@ void drawMeasureCards() {
   drawMeasureCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "dc", "Ampere", IdcAmpere);
   drawMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "ac", "Ampere", VacAmpere);
 
-  drawGreenActionButton("Show Scope");
+  drawGreenActionButton("Oscilloscope");
 }
 
 void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* Title, bool IsOn) {
@@ -1236,6 +1236,209 @@ void drawMainUI() {
 // =========================================================
 // 15. الصفحات الفرعية المؤقتة وموجه رسم الصفحات
 // =========================================================
+void drawScopePage() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  drawNavBar("Oscilloscope");
+
+  bool Is1Ph = RunningIn1Ph || (CurrentMode == MODE_SINGLE_PHASE && !SystemRunning);
+
+  // --- 1. صندوق رسم الموجة المتوقعة (يسار) ---
+  const int PlotX = 10;
+  const int PlotY = 54;
+  const int PlotW = 314;
+  const int PlotH = 256;
+
+  TftDisplay.fillRoundRect(PlotX, PlotY, PlotW, PlotH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(PlotX, PlotY, PlotW, PlotH, 10, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(TL_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Is1Ph ? "Expected 1-Ph Output" : "Expected 3-Ph Output", PlotX + 10, PlotY + 6, 2);
+
+  // حالة التشغيل RUN / STOP أعلى يمين الرسم
+  uint16_t RunBg = SystemRunning ? THEME_BTN_GREEN : THEME_BTN_RED;
+  TftDisplay.fillRoundRect(PlotX + PlotW - 58, PlotY + 5, 50, 18, 5, RunBg);
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, RunBg);
+  TftDisplay.drawString(SystemRunning ? "RUN" : "STOP", PlotX + PlotW - 33, PlotY + 14, 2);
+
+  int InnerX = PlotX + 10;
+  int InnerW = PlotW - 20;
+  int MidY   = PlotY + (PlotH / 2) + 8;
+  int AmpMax = (PlotH / 2) - 28;
+
+  TftDisplay.drawFastHLine(InnerX, MidY, InnerW, THEME_MUTED_BLUE);
+  TftDisplay.drawFastHLine(InnerX, MidY - AmpMax, InnerW, THEME_BG_DARK);
+  TftDisplay.drawFastHLine(InnerX, MidY + AmpMax, InnerW, THEME_BG_DARK);
+  for (int Step = 1; Step < 6; Step++) {
+    int Gx = InnerX + (InnerW * Step) / 6;
+    TftDisplay.drawFastVLine(Gx, PlotY + 26, PlotH - 34, THEME_BG_DARK);
+  }
+
+  int ActiveCfgIdx = Is1Ph ? ((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode + 3) : 4)
+                           : ((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : 1);
+  ThreePhaseConfig& Cfg = getModConfig(ActiveCfgIdx);
+  float ModRatio = Cfg.ModIndex / 100.0f;
+  int CarrierCycles = map(Cfg.SwitchFreqHz, 100, 60000, 8, 36);
+  CarrierCycles = constrain(CarrierCycles, 8, 36);
+
+  if (Is1Ph) {
+    int PrevY = MidY;
+    for (int Px = 0; Px < InnerW; Px++) {
+      float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
+      float NormOut  = 0.0f;
+      float RefWave  = ModRatio * sinf(PhaseRad);
+
+      if (Active1PhMode == MOD_1PH_UNIPOLAR) {
+        float TriPos = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        float Tri    = (TriPos < 0.5f) ? (TriPos * 2.0f) : ((1.0f - TriPos) * 2.0f);
+        if (ModRatio >= 0.02f) {
+          NormOut = (RefWave >= 0.0f) ? ((RefWave >= Tri) ? 0.90f : 0.0f) : ((-RefWave >= Tri) ? -0.90f : 0.0f);
+        }
+      } else if (Active1PhMode == MOD_1PH_SQUARE) {
+        float Env = (sinf(PhaseRad) >= 0.0f) ? 0.85f : -0.85f;
+        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      } else {
+        float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+        NormOut = (ModRatio < 0.02f) ? 0.0f : ((RefWave >= Tri) ? 0.90f : -0.90f);
+      }
+
+      int CurX = InnerX + Px;
+      int CurY = MidY - (int)(NormOut * AmpMax);
+      if (Px > 0) {
+        if (CurY != PrevY) TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_SKY_BLUE);
+        else               TftDisplay.drawPixel(CurX, CurY, THEME_SKY_BLUE);
+        if (Active1PhMode != MOD_1PH_SQUARE) {
+          TftDisplay.drawPixel(CurX, MidY - (int)(RefWave * AmpMax * 0.85f), THEME_BTN_GREEN);
+        }
+      }
+      PrevY = CurY;
+    }
+  } else {
+    // 3-Phase: رسم PWM للفازة A + موجات المرجع للـ 3 فازات حسب الاتجاه
+    float ShiftB = (PhaseDirection == 1) ? (-2.0f * PI / 3.0f) : (2.0f * PI / 3.0f);
+    float ShiftC = -ShiftB;
+    int PrevY = MidY;
+    int PrevYa = MidY, PrevYb = MidY, PrevYc = MidY;
+
+    for (int Px = 0; Px < InnerW; Px++) {
+      float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
+      float NormOut  = 0.0f;
+
+      if (Active3PhMode == MOD_3PH_SVM) {
+        float Ref = constrain(ModRatio * (sinf(PhaseRad) + (1.0f / 6.0f) * sinf(3.0f * PhaseRad)) * 1.15f, -1.0f, 1.0f);
+        float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+        float Step = (fabsf(Ref) > fabsf(Tri)) ? ((Ref >= 0) ? 0.85f : -0.85f) : ((Ref >= 0) ? 0.35f : -0.35f);
+        NormOut = (ModRatio < 0.02f) ? 0.0f : Step;
+      } else if (Active3PhMode == MOD_3PH_SQ180) {
+        float Deg = (360.0f * Px) / (float)InnerW;
+        float Env = (Deg < 60.0f) ? 0.45f : ((Deg < 120.0f) ? 0.90f : ((Deg < 180.0f) ? 0.45f : ((Deg < 240.0f) ? -0.45f : ((Deg < 300.0f) ? -0.90f : -0.45f))));
+        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      } else if (Active3PhMode == MOD_3PH_SQ120) {
+        float Deg = (360.0f * Px) / (float)InnerW;
+        float Env = (Deg < 120.0f) ? 0.85f : ((Deg < 180.0f) ? 0.0f : ((Deg < 300.0f) ? -0.85f : 0.0f));
+        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      } else {
+        float Ref = ModRatio * sinf(PhaseRad);
+        float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+        NormOut = (ModRatio < 0.02f) ? 0.0f : ((Ref >= Tri) ? 0.90f : -0.90f);
+      }
+
+      int CurX  = InnerX + Px;
+      int CurY  = MidY - (int)(NormOut * AmpMax);
+      int CurYa = MidY - (int)(ModRatio * sinf(PhaseRad) * AmpMax * 0.85f);
+      int CurYb = MidY - (int)(ModRatio * sinf(PhaseRad + ShiftB) * AmpMax * 0.85f);
+      int CurYc = MidY - (int)(ModRatio * sinf(PhaseRad + ShiftC) * AmpMax * 0.85f);
+
+      if (Px > 0) {
+        if (CurY != PrevY) TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_MUTED_BLUE);
+        else               TftDisplay.drawPixel(CurX, CurY, THEME_MUTED_BLUE);
+        TftDisplay.drawLine(CurX - 1, PrevYa, CurX, CurYa, THEME_SKY_BLUE);
+        TftDisplay.drawLine(CurX - 1, PrevYb, CurX, CurYb, THEME_BTN_GREEN);
+        TftDisplay.drawLine(CurX - 1, PrevYc, CurX, CurYc, THEME_CYAN_LIGHT);
+      }
+      PrevY = CurY; PrevYa = CurYa; PrevYb = CurYb; PrevYc = CurYc;
+    }
+  }
+
+  // --- 2. لوحة البيانات على اليمين ---
+  const int InfoX = 332;
+  const int InfoW = 138;
+  const int InfoY = 54;
+  const int InfoH = 166;
+
+  TftDisplay.fillRoundRect(InfoX, InfoY, InfoW, InfoH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(InfoX, InfoY, InfoW, InfoH, 10, THEME_SKY_BLUE);
+
+  const char* ModeStr = "None";
+  if (Is1Ph) {
+    const char* M1[4] = { "None", "SPWM", "Unipol", "Square" };
+    ModeStr = M1[constrain((int)Active1PhMode, 0, 3)];
+  } else {
+    const char* M3[5] = { "None", "SVM", "SPWM", "SQ180", "SQ120" };
+    ModeStr = M3[constrain((int)Active3PhMode, 0, 4)];
+  }
+
+  char FswStr[16];
+  if (Cfg.SwitchFreqHz >= 1000) snprintf(FswStr, sizeof(FswStr), "%.1fkHz", Cfg.SwitchFreqHz / 1000.0f);
+  else                          snprintf(FswStr, sizeof(FswStr), "%ldHz", Cfg.SwitchFreqHz);
+
+  char MaStr[12], FoutStr[12];
+  snprintf(MaStr, sizeof(MaStr), "%d%%", Cfg.ModIndex);
+  snprintf(FoutStr, sizeof(FoutStr), "%dHz", OutputFreqHz);
+
+  const char* SeqStr = Is1Ph ? ((((SinglePhMask & 1)?1:0)+((SinglePhMask & 2)?1:0)+((SinglePhMask & 4)?1:0)) >= 2 ? "H-Brdg" : "Half")
+                             : ((PhaseDirection == 1) ? "A-B-C" : "A-C-B");
+
+  struct RowItem { const char* K; const char* V; };
+  RowItem Rows[6] = {
+    { "Type", Is1Ph ? "1-Ph" : "3-Ph" },
+    { "Mode", ModeStr },
+    { "ma",   MaStr },
+    { "Fsw",  FswStr },
+    { "Fout", FoutStr },
+    { Is1Ph ? "Topo" : "Seq", SeqStr }
+  };
+
+  for (int i = 0; i < 6; i++) {
+    int Ry = InfoY + 10 + (i * 25);
+    TftDisplay.setTextDatum(TL_DATUM);
+    TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+    TftDisplay.drawString(Rows[i].K, InfoX + 8, Ry, 2);
+    TftDisplay.setTextDatum(TR_DATUM);
+    TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+    TftDisplay.drawString(Rows[i].V, InfoX + InfoW - 8, Ry, 2);
+  }
+
+  // --- 3. كارت حالة الفازات (A B C) مع دائرة خضراء/حمراء فوق كل فازة ---
+  const int PhBoxY = 228;
+  const int PhBoxH = 82;
+  TftDisplay.fillRoundRect(InfoX, PhBoxY, InfoW, PhBoxH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(InfoX, PhBoxY, InfoW, PhBoxH, 10, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(TC_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Phases", InfoX + (InfoW / 2), PhBoxY + 6, 2);
+
+  const char* PhNames[3] = { "A", "B", "C" };
+  int ColStep = InfoW / 3;
+  for (int i = 0; i < 3; i++) {
+    int Cx = InfoX + (ColStep * i) + (ColStep / 2);
+    bool PhActive = Is1Ph ? ((Active1PhMode != MOD_1PH_NONE) && ((SinglePhMask & (1 << i)) != 0))
+                          : (Active3PhMode != MOD_3PH_NONE);
+    uint16_t DotCol = PhActive ? THEME_BTN_GREEN : THEME_BTN_RED;
+    TftDisplay.fillCircle(Cx, PhBoxY + 38, 10, DotCol);
+    TftDisplay.drawCircle(Cx, PhBoxY + 38, 10, THEME_WHITE);
+
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(PhActive ? THEME_WHITE : THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+    TftDisplay.drawString(PhNames[i], Cx, PhBoxY + 64, 4);
+  }
+}
+
 void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const char* SubTitle) {
   TftDisplay.fillScreen(THEME_BG_DARK);
   drawNavBar(NavTitle);
@@ -1897,7 +2100,7 @@ void renderCurrentPage() {
       drawMainUI();
       break;
     case PAGE_SCOPE:
-      drawPlaceholderPage("Scope", "Oscilloscope", "Coming Soon");
+      drawScopePage();
       break;
     case PAGE_3PH_SVM:
     case PAGE_3PH_SPWM:
