@@ -226,8 +226,27 @@ void printManual() {
   Serial.println("====================================================\n");
 }
 
+void resetSettingsToDefault() {
+  CurrentMode      = MODE_SPWM;
+  Active3PhMode    = 0;
+  SwitchingFreq    = 31250;
+  mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
+  mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
+  mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
+  OutputFreq       = 50.0f;
+  ModIndex         = 0.86f;
+  Direction        = 1;
+  PendingDirection = 1;
+  SoftStartSec     = 2;
+  BrakingSec       = 2;
+  VfModeEnabled    = false;
+  RampGain         = 0.0f;
+  RampState        = RAMP_IDLE;
+}
+
 void switchToUsbControl(bool IsForced, const char* Reason) {
   if (IsRunning) stopInverter();
+  resetSettingsToDefault();
   ForceUsbMode  = IsForced;
   ActiveControl = CTRL_USB;
   Serial.print("\n[MODE] ");

@@ -413,12 +413,32 @@ void drawUartStatusDot() {
   TftDisplay.drawCircle(UART_DOT_X, UART_DOT_Y, UART_DOT_R, THEME_WHITE);
 }
 
+void forceSystemStopOnDisconnect() {
+  if (SystemRunning) {
+    SystemRunning = false;
+    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_THREE_PHASE) {
+      drawThreePhaseBottomButtons();
+    }
+  }
+}
+
+void syncAllSettingsToController() {
+  forceSystemStopOnDisconnect();
+  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+  sendSettingPacket();
+  sendAdvSettingPacket();
+}
+
 void handleUartLine(const char* Line) {
   if (strncmp(Line, "PONG", 4) == 0 || strncmp(Line, "ACK", 3) == 0) {
     HasUartRx = true;
     LastUartRxTime = millis();
+    bool WasUsb = RemoteUsbMode;
     RemoteUsbMode = false;
     RemoteSysError = false;
+    if (WasUsb) {
+      syncAllSettingsToController();
+    }
     return;
   }
 
@@ -427,6 +447,7 @@ void handleUartLine(const char* Line) {
     LastUartRxTime = millis();
     RemoteUsbMode = true;
     RemoteSysError = false;
+    forceSystemStopOnDisconnect();
     return;
   }
 
@@ -494,11 +515,12 @@ void updateUartLinkStatus() {
 
     bool WasConnected = UartConnected;
     UartConnected = HasUartRx && ((Now - LastUartRxTime) <= UART_TIMEOUT_MS);
-    if (!WasConnected && UartConnected) {
+    if (WasConnected && !UartConnected) {
+      forceSystemStopOnDisconnect();
+    }
+    if (!WasConnected && UartConnected && !RemoteUsbMode) {
       // مزامنة الإعدادات المحفوظة مع ESP التحكم فور اتصال UART2 (مع بقاء RUN=0)
-      sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
-      sendSettingPacket();
-      sendAdvSettingPacket();
+      syncAllSettingsToController();
     }
   }
 
