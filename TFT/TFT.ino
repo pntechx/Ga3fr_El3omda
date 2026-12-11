@@ -33,6 +33,8 @@
 #define THEME_WHITE      0xFFFF  // أبيض ناصع
 #define THEME_BTN_GREEN  0x0668  // أخضر زمردي أنيق لزرار Join (#00C853)
 #define THEME_BTN_BORDER 0x87F0  // إطار أخضر فاتح للزرار
+#define THEME_BTN_RED    0xD004  // أحمر واضح لزرار Stop System
+#define THEME_RED_BORDER 0xFBCE  // إطار أحمر فاتح للزرار
 #define THEME_MUTED_BLUE 0x226D  // لون باهت للأزرار غير النشطة في الـ NavBar
 
 // =========================================================
@@ -121,6 +123,7 @@ int HistoryMaxIndex = -1;
 PageID CurrentPage = PAGE_WELCOME;
 SystemMode CurrentMode = MODE_NONE;
 ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE;
+bool SystemRunning = false; // حالة تشغيل السيستم (مقفول افتراضياً)
 
 // =========================================================
 // 6. متغيرات القياسات (للتحديث لاحقاً عبر الـ Communication)
@@ -149,6 +152,7 @@ void drawMeasureCards();
 void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* MainChar, const char* SubText, const char* Unit, float Value);
 void drawThreePhaseCards();
 void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* Title, bool IsOn);
+void drawThreePhaseBottomButtons();
 void drawGreenActionButton(const char* Label);
 void updateMeasureValues();
 void drawPlaceholderPanel(const char* Title);
@@ -458,6 +462,30 @@ void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* 
   TftDisplay.drawLine(IconX - 5, IconY + 5, IconX + 2, IconY - 1, THEME_WHITE);
 }
 
+void drawThreePhaseBottomButtons() {
+  int Col1X = CONTENT_X;
+  int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
+
+  // زرار Open Setting الأخضر (يسار)
+  TftDisplay.fillRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_GREEN);
+  TftDisplay.drawRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_BORDER);
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_BTN_GREEN);
+  TftDisplay.setFreeFont(&FreeSansBold9pt7b);
+  TftDisplay.drawString("Open Setting", Col1X + (MEAS_CARD_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2));
+
+  // زرار Start / Stop System (يمين)
+  uint16_t SysBg     = SystemRunning ? THEME_BTN_RED    : THEME_BTN_GREEN;
+  uint16_t SysBorder = SystemRunning ? THEME_RED_BORDER : THEME_BTN_BORDER;
+  const char* SysLabel = SystemRunning ? "Stop System" : "Start System";
+
+  TftDisplay.fillRoundRect(Col2X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, SysBg);
+  TftDisplay.drawRoundRect(Col2X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, SysBorder);
+  TftDisplay.setTextColor(THEME_WHITE, SysBg);
+  TftDisplay.drawString(SysLabel, Col2X + (MEAS_CARD_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2));
+  TftDisplay.setFreeFont(NULL);
+}
+
 void drawThreePhaseCards() {
   int Col1X = CONTENT_X;
   int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
@@ -469,7 +497,7 @@ void drawThreePhaseCards() {
   drawThreePhaseCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "Square 180", (Active3PhMode == MOD_3PH_SQ180));
   drawThreePhaseCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "Square 120", (Active3PhMode == MOD_3PH_SQ120));
 
-  drawGreenActionButton("Open Setting");
+  drawThreePhaseBottomButtons();
 }
 
 // دالة لتحديث قيم القياسات فقط بدون إعادة رسم الشاشة (للاستخدام مع الـ Communication لاحقاً)
@@ -751,14 +779,21 @@ void loop() {
             navigateTo(PAGE_SCOPE);
           }
           else if (CurrentMode == MODE_THREE_PHASE) {
-            if (TouchX >= SCOPE_BTN_X && TouchX <= (SCOPE_BTN_X + SCOPE_BTN_W) &&
+            int Col1X = CONTENT_X;
+            int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
+
+            if (TouchX >= Col1X && TouchX <= (Col1X + MEAS_CARD_W) &&
                 TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
-              TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
+              TftDisplay.fillRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
               delay(100);
               navigateTo(PAGE_3PH_SETTING);
+            } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
+                       TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
+              SystemRunning = !SystemRunning;
+              Serial.print("SystemRunning = ");
+              Serial.println(SystemRunning);
+              drawThreePhaseBottomButtons();
             } else {
-              int Col1X = CONTENT_X;
-              int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
               int Row1Y = CONTENT_Y;
               int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
 
