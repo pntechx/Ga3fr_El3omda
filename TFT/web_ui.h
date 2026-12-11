@@ -6,7 +6,7 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ga3fr El3omda</title>
 <style>
   :root{
@@ -15,96 +15,120 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
     --graybg:#424442; --graybd:#A8AAAC;
   }
   *{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent;font-family:'Segoe UI',Arial,sans-serif}
-  body{margin:0;background:#040d1a;color:#fff;display:flex;justify-content:center;align-items:center;min-height:100vh}
-  .app{width:100%;max-width:720px;aspect-ratio:480/320;background:var(--bg);border:2px solid var(--sky);border-radius:12px;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.7)}
-  .navbar{height:14.4%;background:var(--sky);border-bottom:2px solid #fff;display:flex;align-items:center;padding:0 8px;gap:6px;flex-shrink:0}
-  .nav-btn{width:38px;height:74%;background:var(--bg);border:1.5px solid #fff;border-radius:8px;color:#fff;font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:center;cursor:pointer}
-  .nav-btn.disabled{background:var(--muted);color:var(--sky)}
-  .dot{width:16px;height:16px;border-radius:50%;border:1.5px solid #fff;background:var(--red);flex-shrink:0;margin-left:2px}
-  .nav-center{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;height:80%}
-  .nav-title{color:var(--bg);font-weight:800;font-size:clamp(15px,3vw,22px);white-space:nowrap}
-  .nav-pill{width:100%;max-width:250px;height:100%;background:var(--bg);border:1.5px solid #fff;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2px 10px}
+  body{margin:0;background:#040d1a;color:#fff;display:flex;justify-content:center;align-items:center;min-height:100vh;padding:12px}
+  .app{width:100%;max-width:900px;min-height:560px;background:var(--bg);border:2px solid var(--sky);border-radius:14px;position:relative;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.7);overflow-x:hidden}
+  .navbar{min-height:54px;background:var(--sky);border-bottom:2px solid #fff;display:flex;align-items:center;padding:6px 12px;gap:8px;flex-shrink:0}
+  .nav-btn{width:42px;height:38px;background:var(--bg);border:1.5px solid #fff;border-radius:8px;color:#fff;font-weight:700;font-size:19px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+  .nav-btn.disabled{background:var(--muted);color:var(--sky);cursor:default}
+  .dot{width:16px;height:16px;border-radius:50%;border:1.5px solid #fff;background:var(--red);flex-shrink:0}
+  .nav-center{flex:1;display:flex;align-items:center;justify-content:center;min-width:0;padding:0 4px}
+  .nav-title{color:var(--bg);font-weight:800;font-size:clamp(16px,2.5vw,22px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nav-pill{width:100%;max-width:270px;background:var(--bg);border:1.5px solid #fff;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 10px}
   .nav-pill-txt{font-size:12px;font-weight:700;color:#fff;line-height:1.2}
-  .nav-bar-bg{width:100%;height:5px;background:var(--muted);border-radius:3px;margin-top:3px;overflow:hidden}
+  .nav-bar-bg{width:100%;height:5px;background:var(--muted);border-radius:3px;margin-top:4px;overflow:hidden}
   .nav-bar-fg{height:100%;background:var(--green);transition:width .1s}
-  .home-btn{width:48px;height:76%;background:var(--bg);border:1.5px solid #fff;border-radius:8px;color:#fff;font-size:18px;display:flex;align-items:center;justify-content:center;cursor:pointer}
-  .gear-btn{width:38px;height:74%;background:var(--bg);border:1.5px solid #fff;border-radius:8px;color:#fff;font-size:17px;display:flex;align-items:center;justify-content:center;cursor:pointer}
-  .team-btn{height:70%;padding:0 10px;background:var(--gold);border:1.5px solid #fff;border-radius:8px;color:var(--bg);font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap}
-  .body{flex:1;display:flex;padding:8px 10px;gap:10px;overflow:hidden;position:relative}
+  .home-btn{width:48px;height:38px;background:var(--bg);border:1.5px solid #fff;border-radius:8px;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+  .gear-btn{width:40px;height:38px;background:var(--bg);border:1.5px solid #fff;border-radius:8px;color:#fff;font-size:18px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+  .team-btn{height:36px;padding:0 12px;background:var(--gold);border:1.5px solid #fff;border-radius:8px;color:var(--bg);font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;flex-shrink:0}
+  .body{flex:1;display:flex;padding:14px;gap:14px;min-height:0;position:relative}
   /* Welcome */
-  .welcome{width:100%;height:100%;display:flex;padding:10px;gap:12px;align-items:center}
-  .w-img{height:100%;aspect-ratio:310/300;border:2px solid var(--sky);border-radius:8px;overflow:hidden;background:var(--panel)}
+  .welcome{width:100%;display:flex;padding:8px;gap:20px;align-items:center;justify-content:center}
+  .w-img{flex:1.15;max-width:420px;aspect-ratio:310/300;border:2px solid var(--sky);border-radius:10px;overflow:hidden;background:var(--panel)}
   .w-img img{width:100%;height:100%;object-fit:cover;display:block}
-  .w-right{flex:1;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4px 0;border-left:2px solid var(--panel)}
-  .w-title{width:128px;height:105px;object-fit:contain}
-  .btn-gold{width:82%;padding:10px;background:var(--gold);border:2px solid #FFF080;border-radius:16px;color:var(--bg);font-weight:800;font-size:16px;cursor:pointer;text-align:center}
-  .btn-join{width:82%;padding:12px;background:var(--green);border:2px solid #87F080;border-radius:18px;color:#fff;font-weight:800;font-size:19px;cursor:pointer;text-align:center}
+  .w-right{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:10px;border-left:2px solid var(--panel)}
+  .w-title{width:160px;max-width:100%;height:auto;object-fit:contain}
+  .btn-gold{width:100%;max-width:240px;padding:13px 16px;background:var(--gold);border:2px solid #FFF080;border-radius:16px;color:var(--bg);font-weight:800;font-size:18px;cursor:pointer;text-align:center}
+  .btn-join{width:100%;max-width:240px;padding:15px 16px;background:var(--green);border:2px solid #87F080;border-radius:18px;color:#fff;font-weight:800;font-size:21px;cursor:pointer;text-align:center}
   /* Main Sidebar + Content */
-  .sidebar{width:21%;display:flex;flex-direction:column;align-items:center;justify-content:space-around}
-  .c-btn{width:62px;height:62px;border-radius:50%;background:var(--panel);border:2px solid var(--sky);color:#fff;font-size:11px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;text-align:center;transition:all .15s}
-  .c-btn.active{width:78px;height:78px;background:var(--sky);border-color:#fff;color:var(--bg);font-size:13px;font-weight:800}
-  .content{flex:1;display:flex;flex-direction:column;gap:8px;overflow:hidden}
-  .grid2x2{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:8px}
-  .card{background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;justify-content:space-between}
+  .sidebar{width:120px;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;gap:12px;flex-shrink:0}
+  .c-btn{width:76px;height:76px;border-radius:50%;background:var(--panel);border:2px solid var(--sky);color:#fff;font-size:12px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;text-align:center;transition:all .15s;line-height:1.25}
+  .c-btn.active{width:92px;height:92px;background:var(--sky);border-color:#fff;color:var(--bg);font-size:14px;font-weight:800}
+  .content{flex:1;display:flex;flex-direction:column;gap:12px;min-width:0}
+  .grid2x2{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .card{background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;justify-content:space-between;min-height:110px}
   .card.on{border-color:var(--green)}
-  .card-hdr{text-align:center;color:var(--sky);font-weight:800;font-size:clamp(14px,2.4vw,19px);border-bottom:1px solid var(--sky);padding-bottom:3px}
-  .meas-val{text-align:center;font-size:clamp(18px,3.2vw,26px);font-weight:800;color:#fff}
-  .meas-unit{text-align:center;font-size:11px;color:var(--cyan)}
-  .card-ctrl{display:flex;align-items:center;justify-content:space-between;padding:4px 2px}
-  .toggle{width:76px;height:26px;border-radius:13px;background:var(--bg);border:1.5px solid var(--sky);position:relative;cursor:pointer;display:flex;align-items:center;padding:0 10px;font-size:11px;font-weight:800}
+  .card-hdr{text-align:center;color:var(--sky);font-weight:800;font-size:clamp(15px,2vw,19px);border-bottom:1px solid var(--sky);padding-bottom:6px;margin-bottom:6px}
+  .meas-val{text-align:center;font-size:clamp(22px,3vw,30px);font-weight:800;color:#fff;margin:6px 0}
+  .meas-unit{text-align:center;font-size:12px;color:var(--cyan)}
+  .card-ctrl{display:flex;align-items:center;justify-content:space-between;padding:8px 4px}
+  .toggle{width:84px;height:30px;border-radius:15px;background:var(--bg);border:1.5px solid var(--sky);position:relative;cursor:pointer;display:flex;align-items:center;padding:0 11px;font-size:12px;font-weight:800}
   .toggle.on{background:var(--green);border-color:#fff;justify-content:flex-start}
   .toggle:not(.on){justify-content:flex-end}
-  .toggle::after{content:'';width:18px;height:18px;border-radius:50%;background:#fff;position:absolute;top:2.5px;transition:all .15s}
+  .toggle::after{content:'';width:22px;height:22px;border-radius:50%;background:#fff;position:absolute;top:2.5px;transition:all .15s}
   .toggle.on::after{right:3px}
   .toggle:not(.on)::after{left:3px}
-  .arrow-btn{width:32px;height:26px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:20px;color:#fff;font-weight:900}
-  .ph-row{display:flex;justify-content:space-around;align-items:center;flex:1}
-  .ph-item{display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer}
-  .ph-box{width:26px;height:26px;border-radius:6px;background:var(--bg);border:1.5px solid var(--sky);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:900;color:#fff}
+  .arrow-btn{width:38px;height:32px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:22px;color:#fff;font-weight:900;background:var(--bg);border:1px solid var(--sky);border-radius:8px}
+  .ph-row{display:flex;justify-content:space-around;align-items:center;flex:1;padding:6px 0}
+  .ph-item{display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer}
+  .ph-box{width:30px;height:30px;border-radius:7px;background:var(--bg);border:1.5px solid var(--sky);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:900;color:#fff}
   .ph-box.chk{background:var(--green);border-color:#fff}
-  .ph-lbl{font-size:15px;font-weight:800;color:var(--cyan)}
+  .ph-lbl{font-size:16px;font-weight:800;color:var(--cyan)}
   .ph-item.chk .ph-lbl{color:#fff}
-  .bottom-row{height:38px;display:flex;gap:8px;flex-shrink:0}
-  .btn-green{flex:1;background:var(--green);border:1.5px solid #87F080;border-radius:10px;color:#fff;font-weight:800;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}
-  .btn-red{flex:1;background:var(--red);border:1.5px solid #FBCECE;border-radius:10px;color:#fff;font-weight:800;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center}
-  /* Subpages */
-  .subpage{width:100%;height:100%;display:flex;flex-direction:column;gap:8px}
-  .plot-box{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;position:relative}
-  .plot-hdr{display:flex;justify-content:space-between;font-size:12px;color:var(--cyan);font-weight:700;margin-bottom:4px}
-  canvas{width:100%;flex:1;display:block}
-  .sliders-row{height:68px;display:flex;gap:10px;flex-shrink:0}
-  .slider-box{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:6px 12px;display:flex;flex-direction:column;justify-content:space-between}
-  .slider-top{display:flex;justify-content:space-between;font-size:12px;font-weight:700}
+  .bottom-row{min-height:46px;display:flex;gap:12px;flex-shrink:0}
+  .btn-green,.btn-red{flex:1;min-height:44px;border-radius:10px;color:#fff;font-weight:800;font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:8px 12px;text-align:center}
+  .btn-green{background:var(--green);border:1.5px solid #87F080}
+  .btn-red{background:var(--red);border:1.5px solid #FBCECE}
+  /* Subpages & Settings */
+  .subpage{width:100%;display:flex;flex-direction:column;gap:12px;min-height:0}
+  .plot-box{flex:1.4;min-height:220px;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;position:relative}
+  .plot-hdr{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--cyan);font-weight:700;margin-bottom:6px}
+  canvas{width:100%;flex:1;min-height:170px;display:block;background:#071324;border-radius:6px}
+  .sliders-row{display:flex;gap:12px;flex-shrink:0}
+  .slider-box{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:10px}
+  .slider-top{display:flex;justify-content:space-between;font-size:14px;font-weight:700}
   .slider-top span:first-child{color:var(--cyan)}
-  input[type=range]{width:100%;accent-color:var(--green);cursor:pointer;margin:0}
-  .set-top{flex:1;display:flex;gap:10px}
-  .set-bot{height:68px;display:flex;gap:10px}
-  .step-ctrl{display:flex;align-items:center;justify-content:space-between;padding:4px 8px;flex:1}
-  .step-btn{width:44px;height:40px;background:var(--bg);border:1.5px solid var(--sky);border-radius:8px;color:#fff;font-size:18px;font-weight:800;cursor:pointer}
+  input[type=range]{width:100%;height:28px;accent-color:var(--green);cursor:pointer;margin:0}
+  .set-top{flex:1;display:flex;gap:12px;min-height:0}
+  .set-bot{display:flex;gap:12px;align-items:stretch;flex-shrink:0}
+  .seq-card{flex:0.85;min-width:190px}
+  .seq-svg{width:118px;height:118px;display:block;margin:4px auto}
+  .ramp-pill{text-align:center;font-size:12px;font-weight:700;color:var(--cyan);background:var(--bg);border:1px solid var(--muted);border-radius:6px;padding:5px 8px;margin-top:6px}
+  .step-ctrl{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;flex:1}
+  .step-btn{width:50px;height:44px;background:var(--bg);border:1.5px solid var(--sky);border-radius:8px;color:#fff;font-size:20px;font-weight:800;cursor:pointer}
   /* Scope */
-  .scope-wrap{width:100%;height:100%;display:flex;gap:10px}
-  .scope-left{flex:2.2;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;position:relative}
-  .scope-right{flex:1;display:flex;flex-direction:column;gap:8px}
-  .scope-info{flex:1.9;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;justify-content:space-around;font-size:12px}
-  .scope-row{display:flex;justify-content:space-between}
+  .scope-wrap{width:100%;display:flex;gap:12px;min-height:0}
+  .scope-left{flex:2.1;min-height:260px;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;position:relative}
+  .scope-right{flex:1;min-width:185px;display:flex;flex-direction:column;gap:10px}
+  .scope-info{flex:1.8;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;justify-content:space-around;gap:6px;font-size:13px}
+  .scope-row{display:flex;justify-content:space-between;border-bottom:1px solid rgba(56,189,248,.18);padding-bottom:3px}
   .scope-row span:first-child{color:var(--cyan)}
   .scope-row span:last-child{font-weight:700}
-  .scope-ph{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:4px 8px;display:flex;flex-direction:column;align-items:center;justify-content:space-around}
-  .led{width:20px;height:20px;border-radius:50%;border:1.5px solid #fff;background:var(--red)}
+  .scope-ph{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px;display:flex;flex-direction:column;align-items:center;justify-content:space-around;gap:8px}
+  .led{width:22px;height:22px;border-radius:50%;border:1.5px solid #fff;background:var(--red)}
   .led.on{background:var(--green)}
   /* Surprise / Team */
-  .surp-wrap{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4px}
-  .king-txt{color:var(--gold);font-weight:900;font-size:clamp(18px,3.5vw,26px)}
-  .photo-frame{border:2px solid var(--gold);border-radius:10px;overflow:hidden;background:var(--panel)}
-  .photo-frame img{width:100%;height:100%;object-fit:contain;display:block}
-  .team-strip{width:94%;height:44px;background:var(--panel);border:2px solid var(--gold);border-radius:12px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-weight:800;font-size:clamp(13px,2.4vw,17px)}
-  .gold-dot{width:8px;height:8px;border-radius:50%;background:var(--gold)}
+  .surp-wrap{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:6px}
+  .king-txt{color:var(--gold);font-weight:900;font-size:clamp(20px,3.5vw,28px);text-align:center}
+  .photo-frame{width:100%;max-width:480px;border:2px solid var(--gold);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .photo-frame img{width:100%;height:auto;display:block}
+  .team-strip{width:100%;max-width:520px;min-height:48px;background:var(--panel);border:2px solid var(--gold);border-radius:12px;display:flex;align-items:center;justify-content:space-between;padding:8px 16px;font-weight:800;font-size:clamp(13px,2.4vw,17px);text-align:center}
+  .gold-dot{width:9px;height:9px;border-radius:50%;background:var(--gold);flex-shrink:0}
   /* Toast */
-  .toast{position:absolute;left:55%;top:54%;transform:translate(-50%,-50%);width:300px;background:var(--graybg);border:2px solid var(--graybd);border-radius:12px;padding:12px 14px;display:none;align-items:center;gap:12px;box-shadow:0 8px 24px rgba(0,0,0,.6);z-index:50}
+  .toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,88vw);background:var(--graybg);border:2px solid var(--graybd);border-radius:12px;padding:14px 16px;display:none;align-items:center;gap:12px;box-shadow:0 8px 28px rgba(0,0,0,.75);z-index:50}
   .toast.show{display:flex}
-  .toast-ico{width:34px;height:34px;border-radius:50%;background:var(--red);border:1.5px solid #FBCECE;color:#fff;font-weight:900;font-size:20px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .toast-ico{width:36px;height:36px;border-radius:50%;background:var(--red);border:1.5px solid #FBCECE;color:#fff;font-weight:900;font-size:20px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
   .toast-err{color:#FBCECE;font-size:11px;font-weight:800}
   .toast-msg{color:#fff;font-size:16px;font-weight:800}
+
+  /* Responsive Mobile Layout */
+  @media (max-width:680px){
+    body{padding:0;align-items:stretch}
+    .app{min-height:100dvh;border-radius:0;border-left:none;border-right:none}
+    .body{flex-direction:column;padding:10px;gap:10px}
+    .welcome{flex-direction:column;gap:14px;padding:4px}
+    .w-img{width:100%;max-width:300px}
+    .w-right{width:100%;border-left:none;border-top:2px solid var(--panel);padding-top:14px;gap:12px}
+    .sidebar{width:100%;flex-direction:row;justify-content:space-around;gap:8px}
+    .c-btn{width:68px;height:68px;font-size:11px}
+    .c-btn.active{width:78px;height:78px;font-size:12px}
+    .grid2x2{grid-template-columns:1fr 1fr;gap:8px}
+    .card{padding:8px 10px;min-height:100px}
+    .sliders-row,.set-top,.set-bot,.scope-wrap{flex-direction:column}
+    .seq-card,.scope-right{min-width:0;width:100%}
+    canvas{min-height:185px}
+    .nav-btn,.home-btn,.gear-btn{width:36px;height:34px;font-size:16px}
+    .team-btn{padding:0 8px;font-size:11px;height:32px}
+  }
 </style>
 </head>
 <body>
@@ -174,7 +198,6 @@ function navTo(p){
 }
 function goBack(){ if(hIdx>0){ hIdx--; page=hist[hIdx]; render(); } }
 function goFwd(){ if(hIdx<hist.length-1){ hIdx++; page=hist[hIdx]; render(); } }
-
 function setTab(t){ tab=t; render(); }
 
 function updateDot(){
@@ -209,24 +232,32 @@ function updateNav(){
 
 function drawWaveCanvas(id, idx){
   const c = document.getElementById(id); if(!c) return;
-  const ctx = c.getContext('2d'), w=c.width=c.clientWidth, h=c.height=c.clientHeight;
+  const ctx = c.getContext('2d'), w=c.width=Math.max(240,c.clientWidth), h=c.height=Math.max(160,c.clientHeight);
   ctx.clearRect(0,0,w,h);
-  const mid=h/2, amp=h/2-10;
-  ctx.strokeStyle='#204D6B'; ctx.beginPath(); ctx.moveTo(0,mid); ctx.lineTo(w,mid); ctx.stroke();
+  const mid=h/2, amp=h/2-14;
+  ctx.strokeStyle='#204D6B'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(0,mid); ctx.lineTo(w,mid);
+  for(let g=1;g<6;g++){ let gx=w*g/6; ctx.moveTo(gx,8); ctx.lineTo(gx,h-8); }
+  ctx.stroke();
+
   const cfg = idx>=4 ? S.cfg1[idx-4] : S.cfg3[idx];
   const m = cfg[0]/100, cyc = Math.max(8, Math.min(42, Math.round(8 + (cfg[1]-100)/59900*34)));
   ctx.strokeStyle='#38BDF8'; ctx.lineWidth=1.5; ctx.beginPath();
+  let refPts=[];
   for(let px=0;px<w;px++){
-    const rad = 2*Math.PI*px/w; let out=0;
+    const rad = 2*Math.PI*px/w; let out=0, refW=null;
     if(idx===0){
       let ref=Math.max(-1,Math.min(1,m*(Math.sin(rad)+Math.sin(3*rad)/6)*1.15));
+      refW=ref;
       let tri=2*Math.abs(2*((cyc*px/w)%1)-1)-1;
       out = m<0.02?0:(Math.abs(ref)>Math.abs(tri)?(ref>=0?0.85:-0.85):(ref>=0?0.35:-0.35));
     } else if(idx===1||idx===4){
       let ref=m*Math.sin(rad), tri=2*Math.abs(2*((cyc*px/w)%1)-1)-1;
+      refW=ref;
       out = m<0.02?0:(ref>=tri?0.9:-0.9);
     } else if(idx===5){
       let ref=m*Math.sin(rad), tp=(cyc*px/w)%1, tri=tp<0.5?tp*2:(1-tp)*2;
+      refW=ref;
       out = m<0.02?0:(ref>=0?(ref>=tri?0.9:0):(-ref>=tri?-0.9:0));
     } else if(idx===6){
       let env=Math.sin(rad)>=0?0.85:-0.85, cp=(cyc*px/w)%1;
@@ -240,28 +271,80 @@ function drawWaveCanvas(id, idx){
     }
     let y = mid - out*amp;
     if(px===0) ctx.moveTo(px,y); else ctx.lineTo(px,y);
+    if(refW!==null) refPts.push(mid - refW*amp*0.85);
   }
   ctx.stroke();
+  if(refPts.length){
+    ctx.strokeStyle='#00C853'; ctx.lineWidth=1.5; ctx.beginPath();
+    refPts.forEach((ry,px)=>{ if(px===0) ctx.moveTo(px,ry); else ctx.lineTo(px,ry); });
+    ctx.stroke();
+  }
 }
 
 function draw3PhWave(id, is1ph){
   const c = document.getElementById(id); if(!c) return;
-  const ctx=c.getContext('2d'), w=c.width=c.clientWidth, h=c.height=c.clientHeight;
+  const ctx=c.getContext('2d'), w=c.width=Math.max(240,c.clientWidth), h=c.height=Math.max(160,c.clientHeight);
   ctx.clearRect(0,0,w,h);
-  const mid=h/2, amp=h/2-12;
-  ctx.strokeStyle='#204D6B'; ctx.beginPath(); ctx.moveTo(0,mid); ctx.lineTo(w,mid); ctx.stroke();
+  const mid=h/2, amp=h/2-16;
+  ctx.strokeStyle='#204D6B'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(0,mid); ctx.lineTo(w,mid);
+  for(let g=1;g<6;g++){ let gx=w*g/6; ctx.moveTo(gx,8); ctx.lineTo(gx,h-8); }
+  ctx.stroke();
+
   const cyc = 1 + (S.fout-1)/199*6;
   const shifts = is1ph ? (((S.mask1&1?1:0)+(S.mask1&2?1:0)+(S.mask1&4?1:0))>=2?[0,Math.PI]:[0])
                        : [0, S.dir===1?-2*Math.PI/3:2*Math.PI/3, S.dir===1?2*Math.PI/3:-2*Math.PI/3];
-  const cols = ['#38BDF8','#00C853','#87FFFF'];
+  const cols = ['#38BDF8','#00C853','#FFD400'];
+  const lbls = is1ph ? ['Leg1','Leg2'] : ['A','B','C'];
   shifts.forEach((sh,i)=>{
-    ctx.strokeStyle=cols[i]; ctx.lineWidth=2; ctx.beginPath();
+    ctx.strokeStyle=cols[i]; ctx.lineWidth=2.2; ctx.beginPath();
     for(let px=0;px<w;px++){
       let y=mid-Math.sin(2*Math.PI*cyc*px/w + sh)*amp;
       if(px===0) ctx.moveTo(px,y); else ctx.lineTo(px,y);
     }
     ctx.stroke();
+    ctx.fillStyle=cols[i]; ctx.font='bold 12px Segoe UI,Arial';
+    ctx.fillText(lbls[i], 8+i*34, 16);
   });
+}
+
+function seqDiagramSvg(){
+  const cw = S.dir===1;
+  const col = cw ? '#00C853' : '#D00020';
+  const lblB = cw ? 'B' : 'C';
+  const lblC = cw ? 'C' : 'B';
+  return `<svg class="seq-svg" viewBox="0 0 120 120">
+    <circle cx="60" cy="60" r="38" fill="none" stroke="${col}" stroke-width="3" stroke-dasharray="6 4"/>
+    ${cw
+      ? '<polygon points="94,46 103,60 91,61" fill="#00C853"/>'
+      : '<polygon points="26,46 17,60 29,61" fill="#D00020"/>'}
+    <circle cx="60" cy="18" r="13" fill="#08182E" stroke="#38BDF8" stroke-width="2"/>
+    <text x="60" y="23" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">A</text>
+    <circle cx="96" cy="84" r="13" fill="#08182E" stroke="#00C853" stroke-width="2"/>
+    <text x="96" y="89" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">${lblB}</text>
+    <circle cx="24" cy="84" r="13" fill="#08182E" stroke="#FFD400" stroke-width="2"/>
+    <text x="24" y="89" text-anchor="middle" fill="#fff" font-size="13" font-weight="800">${lblC}</text>
+    <text x="60" y="65" text-anchor="middle" fill="${col}" font-size="13" font-weight="800">${cw?'CW':'CCW'}</text>
+  </svg>`;
+}
+
+function onModInput(idx, modVal, fswVal){
+  const cfg = idx>=4 ? S.cfg1[idx-4] : S.cfg3[idx];
+  cfg[0] = parseInt(modVal); cfg[1] = parseInt(fswVal);
+  const lm=document.getElementById('lblMod'), lf=document.getElementById('lblFsw');
+  if(lm) lm.textContent = cfg[0]+'%';
+  if(lf) lf.textContent = cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz';
+  drawWaveCanvas('modC', idx);
+  send(`CMD:CFG:${idx}:${cfg[0]}:${cfg[1]}`);
+}
+
+function onOutFreqInput(val, is1ph){
+  S.fout = parseInt(val);
+  const l1=document.getElementById('lblFoutH'), l2=document.getElementById('lblFoutB');
+  if(l1) l1.textContent = S.fout+' Hz';
+  if(l2) l2.textContent = S.fout+' Hz';
+  draw3PhWave(is1ph?'w1':'w3', is1ph);
+  send(`CMD:OUT:${S.fout}:${S.dir}`);
 }
 
 function render(){
@@ -326,9 +409,9 @@ function render(){
       <div class="plot-box"><div class="plot-hdr"><span>Expected Phase Output (Van)</span></div><canvas id="modC"></canvas></div>
       <div class="sliders-row">
         <div class="slider-box"><div class="slider-top"><span>Mod Index</span><span id="lblMod">${cfg[0]}%</span></div>
-          <input type="range" min="0" max="100" value="${cfg[0]}" oninput="send('CMD:CFG:${idx}:'+this.value+':${cfg[1]}')"></div>
+          <input id="rngMod" type="range" min="0" max="100" value="${cfg[0]}" oninput="onModInput(${idx},this.value,document.getElementById('rngFsw').value)"></div>
         <div class="slider-box"><div class="slider-top"><span>Sw. Freq</span><span id="lblFsw">${fTxt}</span></div>
-          <input type="range" min="100" max="60000" step="100" value="${cfg[1]}" oninput="send('CMD:CFG:${idx}:${cfg[0]}:'+this.value)"></div>
+          <input id="rngFsw" type="range" min="100" max="60000" step="100" value="${cfg[1]}" oninput="onModInput(${idx},document.getElementById('rngMod').value,this.value)"></div>
       </div></div>`;
     drawWaveCanvas('modC', idx);
     return;
@@ -336,15 +419,15 @@ function render(){
   if(page==='SET3'){
     b.innerHTML = `<div class="subpage">
       <div class="set-top">
-        <div class="plot-box"><div class="plot-hdr"><span>Output Wave</span><span>${S.fout} Hz</span></div><canvas id="w3"></canvas>
-          <div style="text-align:center;font-size:11px;font-weight:700;color:var(--cyan);background:var(--bg);border-radius:4px;padding:2px">${S.ramp} ${S.pct}%</div></div>
-        <div class="card" style="flex:0.9"><div class="card-hdr">Seq: ${S.dir===1?'A -> B -> C':'A -> C -> B'}</div>
-          <div style="flex:1;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:900;color:var(--sky)">${S.dir===1?'&#8635;':'&#8634;'}</div></div>
+        <div class="plot-box"><div class="plot-hdr"><span>3-Phase Output Wave</span><span id="lblFoutH">${S.fout} Hz</span></div><canvas id="w3"></canvas>
+          <div class="ramp-pill" id="lblRamp">${S.ramp} ${S.pct}%</div></div>
+        <div class="card seq-card"><div class="card-hdr">Seq: ${S.dir===1?'A -> B -> C':'A -> C -> B'}</div>
+          ${seqDiagramSvg()}</div>
       </div>
       <div class="set-bot">
-        <div class="slider-box"><div class="slider-top"><span>Output Freq</span><span>${S.fout} Hz</span></div>
-          <input type="range" min="1" max="200" value="${S.fout}" oninput="send('CMD:OUT:'+this.value+':${S.dir}')"></div>
-        <div class="${S.dir===1?'btn-green':'btn-red'}" onclick="send('CMD:OUT:${S.fout}:${S.dir===1?-1:1}')">Reverse (${S.dir===1?'A-B-C':'A-C-B'})</div>
+        <div class="slider-box"><div class="slider-top"><span>Output Freq</span><span id="lblFoutB">${S.fout} Hz</span></div>
+          <input id="rngFout" type="range" min="1" max="200" value="${S.fout}" oninput="onOutFreqInput(this.value,false)"></div>
+        <div class="${S.dir===1?'btn-green':'btn-red'}" style="flex:0.75;min-height:54px" onclick="send('CMD:OUT:${S.fout}:${S.dir===1?-1:1}')">Reverse Sequence (${S.dir===1?'A-B-C':'A-C-B'})</div>
       </div></div>`;
     draw3PhWave('w3', false);
     return;
@@ -355,41 +438,41 @@ function render(){
     const mn=['None','SPWM','Unipolar','Square'][S.m1];
     b.innerHTML = `<div class="subpage">
       <div class="set-top">
-        <div class="plot-box"><div class="plot-hdr"><span>1-Ph Output</span><span>${S.fout} Hz</span></div><canvas id="w1"></canvas>
-          <div style="text-align:center;font-size:11px;font-weight:700;color:var(--cyan);background:var(--bg);border-radius:4px;padding:2px">${S.ramp} ${S.pct}%</div></div>
-        <div class="card" style="flex:0.9"><div class="card-hdr">1-Phase Info</div>
-          <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:space-around">
-            <div style="font-size:13px">${cnt>=2?'2-Leg H-Bridge':(cnt===1?'1-Leg Half-Bridge':'No Phase')}</div>
-            <div style="font-size:20px;font-weight:800;color:var(--green)">Phases: ${phs}</div>
-            <div style="font-size:12px;color:var(--cyan)">Mode: ${mn}</div>
+        <div class="plot-box"><div class="plot-hdr"><span>1-Ph Output</span><span id="lblFoutH">${S.fout} Hz</span></div><canvas id="w1"></canvas>
+          <div class="ramp-pill" id="lblRamp">${S.ramp} ${S.pct}%</div></div>
+        <div class="card seq-card"><div class="card-hdr">1-Phase Info</div>
+          <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:space-around;gap:8px;padding:8px 0">
+            <div style="font-size:14px">${cnt>=2?'2-Leg H-Bridge':(cnt===1?'1-Leg Half-Bridge':'No Phase')}</div>
+            <div style="font-size:21px;font-weight:800;color:var(--green)">Phases: ${phs}</div>
+            <div style="font-size:13px;color:var(--cyan)">Mode: ${mn}</div>
           </div></div>
       </div>
       <div class="set-bot">
-        <div class="slider-box"><div class="slider-top"><span>Output Freq</span><span>${S.fout} Hz</span></div>
-          <input type="range" min="1" max="200" value="${S.fout}" oninput="send('CMD:OUT:'+this.value+':${S.dir}')"></div>
+        <div class="slider-box"><div class="slider-top"><span>Output Freq</span><span id="lblFoutB">${S.fout} Hz</span></div>
+          <input id="rngFout" type="range" min="1" max="200" value="${S.fout}" oninput="onOutFreqInput(this.value,true)"></div>
       </div></div>`;
     draw3PhWave('w1', true);
     return;
   }
   if(page==='ADV'){
-    b.innerHTML = `<div class="grid2x2" style="width:100%;height:100%">
+    b.innerHTML = `<div class="grid2x2" style="width:100%">
       <div class="card"><div class="card-hdr">Starting</div><div class="step-ctrl">
         <button class="step-btn" onclick="send('CMD:ADV:${Math.max(0,S.sstart-1)}:${S.brake}:${S.vf?1:0}')">&lt;</button>
-        <div style="font-size:22px;font-weight:800">${S.sstart} s</div>
+        <div style="font-size:24px;font-weight:800">${S.sstart} s</div>
         <button class="step-btn" onclick="send('CMD:ADV:${Math.min(10,S.sstart+1)}:${S.brake}:${S.vf?1:0}')">&gt;</button>
       </div></div>
       <div class="card"><div class="card-hdr">Braking</div><div class="step-ctrl">
         <button class="step-btn" onclick="send('CMD:ADV:${S.sstart}:${Math.max(0,S.brake-1)}:${S.vf?1:0}')">&lt;</button>
-        <div style="font-size:22px;font-weight:800">${S.brake} s</div>
+        <div style="font-size:24px;font-weight:800">${S.brake} s</div>
         <button class="step-btn" onclick="send('CMD:ADV:${S.sstart}:${Math.min(10,S.brake+1)}:${S.vf?1:0}')">&gt;</button>
       </div></div>
       <div class="card ${S.vf?'on':''}"><div class="card-hdr">V/f Control</div>
-        <div style="flex:1;display:flex;align-items:center;justify-content:center">
-          <div class="${S.vf?'btn-green':'btn-red'}" style="max-width:140px;height:38px;background:${S.vf?'var(--green)':'var(--bg)'};border-color:#fff" onclick="send('CMD:ADV:${S.sstart}:${S.brake}:${S.vf?0:1}')">${S.vf?'ON':'OFF'}</div>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px 0">
+          <div class="${S.vf?'btn-green':'btn-red'}" style="max-width:150px;background:${S.vf?'var(--green)':'var(--bg)'};border-color:#fff" onclick="send('CMD:ADV:${S.sstart}:${S.brake}:${S.vf?0:1}')">${S.vf?'ON':'OFF'}</div>
         </div></div>
       <div class="card"><div class="card-hdr">Reset Config</div>
-        <div style="flex:1;display:flex;align-items:center;justify-content:center">
-          <div class="btn-red" style="max-width:150px;height:38px" onclick="send('CMD:RESET')">Default</div>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:8px 0">
+          <div class="btn-red" style="max-width:160px" onclick="send('CMD:RESET')">Default</div>
         </div></div>
     </div>`;
     return;
@@ -404,8 +487,8 @@ function render(){
     b.innerHTML = `<div class="scope-wrap">
       <div class="scope-left">
         <div class="plot-hdr"><span>${any?(is1?'Expected 1-Ph Output':'Expected 3-Ph Output'):'Oscilloscope Output'}</span>
-          <span style="padding:1px 8px;border-radius:4px;color:#fff;background:${any?'var(--green)':'var(--red)'}">${any?'RUN':'STOP'}</span></div>
-        ${any?'<canvas id="scC"></canvas>':'<div style="flex:1;display:flex;align-items:center;justify-content:center;color:var(--cyan);font-size:18px;font-weight:800">Start System to display</div>'}
+          <span style="padding:2px 10px;border-radius:5px;color:#fff;background:${any?'var(--green)':'var(--red)'}">${any?'RUN':'STOP'}</span></div>
+        ${any?'<canvas id="scC"></canvas>':'<div style="flex:1;min-height:180px;display:flex;align-items:center;justify-content:center;color:var(--cyan);font-size:18px;font-weight:800;text-align:center">Start System to display</div>'}
       </div>
       <div class="scope-right">
         <div class="scope-info">
@@ -416,11 +499,11 @@ function render(){
           <div class="scope-row"><span>Fout</span><span>${any?S.fout+'Hz':'0 Hz'}</span></div>
           <div class="scope-row"><span>${is1&&any?'Topo':'Seq'}</span><span>${topoN}</span></div>
         </div>
-        <div class="scope-ph"><div style="font-size:11px;color:var(--cyan);font-weight:700">Phases</div>
+        <div class="scope-ph"><div style="font-size:12px;color:var(--cyan);font-weight:700">Phases</div>
           <div style="width:100%;display:flex;justify-content:space-around">
             ${['A','B','C'].map((n,i)=>{
               const on = any && (is1?((S.mask1&(1<<i))!==0):true);
-              return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px"><div class="led ${on?'on':''}"></div><b>${n}</b></div>`;
+              return `<div style="display:flex;flex-direction:column;align-items:center;gap:4px"><div class="led ${on?'on':''}"></div><b>${n}</b></div>`;
             }).join('')}
           </div></div>
       </div></div>`;
@@ -430,25 +513,64 @@ function render(){
   if(page==='SURPRISE'){
     b.innerHTML = `<div class="surp-wrap">
       <div class="king-txt">Mohanad The King</div>
-      <div class="photo-frame" style="height:78%;aspect-ratio:300/216"><img src="/img/mohanad.bmp"></div>
+      <div class="photo-frame" style="max-width:380px"><img src="/img/mohanad.bmp"></div>
     </div>`;
     return;
   }
   if(page==='TEAM'){
     b.innerHTML = `<div class="surp-wrap">
-      <div class="photo-frame" style="height:75%;aspect-ratio:350/196"><img src="/img/team.bmp"></div>
+      <div class="photo-frame" style="max-width:440px"><img src="/img/team.bmp"></div>
       <div class="team-strip"><div class="gold-dot"></div><span id="teamTxt">${TEAMS[teamIdx%4]}</span><div class="gold-dot"></div></div>
     </div>`;
   }
 }
 
 function updateUI(){
+  updateNav();
   if(page==='MAIN'&&tab==='MEAS'){
-    const e1=document.getElementById('vVan'); if(e1){ e1.textContent=S.van.toFixed(2); document.getElementById('vVab').textContent=S.vab.toFixed(2); document.getElementById('vIdc').textContent=S.idc.toFixed(2); document.getElementById('vVac').textContent=S.vac.toFixed(2); updateNav(); return; }
+    const e1=document.getElementById('vVan');
+    if(e1){
+      e1.textContent=S.van.toFixed(2);
+      document.getElementById('vVab').textContent=S.vab.toFixed(2);
+      document.getElementById('vIdc').textContent=S.idc.toFixed(2);
+      document.getElementById('vVac').textContent=S.vac.toFixed(2);
+      return;
+    }
+  }
+  if(page.startsWith('M')){
+    const idx=parseInt(page.slice(1)), cfg=idx>=4?S.cfg1[idx-4]:S.cfg3[idx];
+    const rm=document.getElementById('rngMod'), rf=document.getElementById('rngFsw');
+    if(rm && rf){
+      if(document.activeElement!==rm) rm.value=cfg[0];
+      if(document.activeElement!==rf) rf.value=cfg[1];
+      document.getElementById('lblMod').textContent=cfg[0]+'%';
+      document.getElementById('lblFsw').textContent=cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz';
+      drawWaveCanvas('modC', idx);
+      return;
+    }
+  }
+  if(page==='SET3'||page==='SET1'){
+    const rf=document.getElementById('rngFout');
+    if(rf && document.activeElement===rf){
+      document.getElementById('lblFoutH').textContent=S.fout+' Hz';
+      document.getElementById('lblFoutB').textContent=S.fout+' Hz';
+      document.getElementById('lblRamp').textContent=S.ramp+' '+S.pct+'%';
+      draw3PhWave(page==='SET1'?'w1':'w3', page==='SET1');
+      return;
+    }
   }
   render();
 }
 
+window.addEventListener('resize', ()=>{
+  if(page.startsWith('M')) drawWaveCanvas('modC', parseInt(page.slice(1)));
+  else if(page==='SET3') draw3PhWave('w3', false);
+  else if(page==='SET1') draw3PhWave('w1', true);
+  else if(page==='SCOPE' && (S.run3||S.run1)){
+    const is1=S.run1, idx=is1?(S.m1>=1?S.m1+3:4):(S.m3>=1?S.m3-1:1);
+    drawWaveCanvas('scC', idx);
+  }
+});
 setInterval(()=>{ if(page==='TEAM'){ teamIdx=(teamIdx+1)%4; const el=document.getElementById('teamTxt'); if(el) el.textContent=TEAMS[teamIdx]; } }, 3000);
 render();
 </script>
