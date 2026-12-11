@@ -1,4 +1,5 @@
 #include <SPI.h>
+#include <Preferences.h>
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
 #include "ga3fr_img.h"    // ملف صورة جعفر العمدة (310x300)
@@ -177,6 +178,12 @@ float VacAmpere = 0.0f; // تيار الخرج المتردد (A)
 // 7. الكائنات والمتغيرات العامة
 //    كائنات الشاشة والتاتش ومتغيرات توقيت اللمس وحالة اتصال UART2
 // =========================================================
+#define EEPROM_SAVE_DELAY_MS 600 // تأخير الحفظ بعد آخر تعديل لحماية الفلاش (ms)
+
+Preferences   SettingsPrefs;              // كائن حفظ الإعدادات في ذاكرة NVS (EEPROM)
+bool          SettingsDirty      = false; // هل توجد تعديلات غير محفوظة بعد (true / false)
+unsigned long LastSettingsEditMs = 0;     // وقت آخر تعديل لإعدادات المستخدم (ms)
+
 SPIClass TouchSpi(HSPI);
 XPT2046_Touchscreen TouchScreen(T_CS_PIN);
 TFT_eSPI TftDisplay = TFT_eSPI();
@@ -219,6 +226,85 @@ void drawModSliders(int ModeIdx);
 void drawModDetailPage(PageID Page);
 void updateSettingRampStatus();
 void sendAdvSettingPacket();
+
+void loadSettingsFromEeprom() {
+  SettingsPrefs.begin("ga3fr_cfg", true);
+  Active3PhMode = (ThreePhaseSubMode)constrain(SettingsPrefs.getInt("mode3ph", (int)MOD_3PH_NONE), 0, 4);
+
+  const int  DefMod[4]  = { 80, 80, 100, 100 };
+  const long DefFreq[4] = { 10000, 10000, 1000, 1000 };
+  for (int Idx = 0; Idx < 4; Idx++) {
+    char KeyM[8], KeyF[8];
+    snprintf(KeyM, sizeof(KeyM), "m%d", Idx);
+    snprintf(KeyF, sizeof(KeyF), "f%d", Idx);
+    ThreePhConfigs[Idx].ModIndex     = constrain(SettingsPrefs.getInt(KeyM, DefMod[Idx]), 0, 100);
+    ThreePhConfigs[Idx].SwitchFreqHz = constrain(SettingsPrefs.getLong(KeyF, DefFreq[Idx]), 100L, 60000L);
+  }
+
+  OutputFreqHz   = constrain(SettingsPrefs.getInt("outfreq", 50), 1, 200);
+  PhaseDirection = (SettingsPrefs.getInt("dir", 1) == -1) ? -1 : 1;
+  SoftStartSec   = constrain(SettingsPrefs.getInt("sstart", 2), 0, 10);
+  BrakingSec     = constrain(SettingsPrefs.getInt("brake", 2), 0, 10);
+  VfModeEnabled  = SettingsPrefs.getBool("vfmode", false);
+  SettingsPrefs.end();
+
+  // أمان: لا يُحفظ التشغيل أبداً ويبدأ الإنفرتر متوقفاً دائماً بعد أي Reset
+  SystemRunning = false;
+}
+
+void saveSettingsToEeprom() {
+  SettingsPrefs.begin("ga3fr_cfg", false);
+  SettingsPrefs.putInt("mode3ph", (int)Active3PhMode);
+  for (int Idx = 0; Idx < 4; Idx++) {
+    char KeyM[8], KeyF[8];
+    snprintf(KeyM, sizeof(KeyM), "m%d", Idx);
+    snprintf(KeyF, sizeof(KeyF), "f%d", Idx);
+    SettingsPrefs.putInt(KeyM, ThreePhConfigs[Idx].ModIndex);
+    SettingsPrefs.putLong(KeyF, ThreePhConfigs[Idx].SwitchFreqHz);
+  }
+  SettingsPrefs.putInt("outfreq", OutputFreqHz);
+  SettingsPrefs.putInt("dir", PhaseDirection);
+  SettingsPrefs.putInt("sstart", SoftStartSec);
+  SettingsPrefs.putInt("brake", BrakingSec);
+  SettingsPrefs.putBool("vfmode", VfModeEnabled);
+  SettingsPrefs.end();
+
+  SettingsDirty = false;
+}
+
+void markSettingsDirty() {
+  SettingsDirty = true;
+  LastSettingsEditMs = millis();
+}
+
+void processPendingEepromSave() {
+  if (SettingsDirty && (millis() - LastSettingsEditMs >= EEPROM_SAVE_DELAY_MS)) {
+    saveSettingsToEeprom();
+  }
+}
+
+void resetSettingsToDefault() {
+  SettingsPrefs.begin("ga3fr_cfg", false);
+  SettingsPrefs.clear();
+  SettingsPrefs.end();
+  SettingsDirty = false;
+
+  Active3PhMode     = MOD_3PH_NONE;
+  ThreePhConfigs[0] = { 80, 10000 };
+  ThreePhConfigs[1] = { 80, 10000 };
+  ThreePhConfigs[2] = { 100, 1000 };
+  ThreePhConfigs[3] = { 100, 1000 };
+  OutputFreqHz      = 50;
+  PhaseDirection    = 1;
+  SoftStartSec      = 2;
+  BrakingSec        = 2;
+  VfModeEnabled     = false;
+  SystemRunning     = false;
+
+  sendControlPacket(-1);
+  sendSettingPacket();
+  sendAdvSettingPacket();
+}
 
 // =========================================================
 // 8. دالة قراءة التاتش المضبوطة (محفوظة)
@@ -406,7 +492,14 @@ void updateUartLinkStatus() {
     LastUartPingTime = Now;
     Serial2.println("PING");
 
+    bool WasConnected = UartConnected;
     UartConnected = HasUartRx && ((Now - LastUartRxTime) <= UART_TIMEOUT_MS);
+    if (!WasConnected && UartConnected) {
+      // مزامنة الإعدادات المحفوظة مع ESP التحكم فور اتصال UART2 (مع بقاء RUN=0)
+      sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+      sendSettingPacket();
+      sendAdvSettingPacket();
+    }
   }
 
   uint16_t TargetColor = getUartDotColor();
@@ -1370,6 +1463,7 @@ void setup() {
   Serial.begin(115200);
   Serial2.begin(UART2_BAUD, SERIAL_8N1, UART2_RX_PIN, UART2_TX_PIN);
   LastUartPingTime = millis();
+  loadSettingsFromEeprom();
 
   pinMode(T_CS_PIN, OUTPUT);
   digitalWrite(T_CS_PIN, HIGH);
@@ -1391,6 +1485,7 @@ void setup() {
 void loop() {
   processUartRx();
   updateUartLinkStatus();
+  processPendingEepromSave();
 
   uint16_t TouchX = 0, TouchY = 0;
 
@@ -1475,6 +1570,7 @@ void loop() {
           }
 
           if (Changed) {
+            markSettingsDirty();
             sendControlPacket(ActiveModIdx);
             drawModSliders(ActiveModIdx);
             drawModWaveform(ActiveModIdx);
@@ -1490,6 +1586,7 @@ void loop() {
             int NewOutFreq = map(constrain((int)TouchX, TrackX, TrackX + SET_TRACK_W), TrackX, TrackX + SET_TRACK_W, 1, 200);
             if (NewOutFreq != OutputFreqHz) {
               OutputFreqHz = NewOutFreq;
+              markSettingsDirty();
               sendSettingPacket();
               drawSettingSlider();
               drawSettingWaveform();
@@ -1500,6 +1597,7 @@ void loop() {
           if (TouchX >= SET_REV_X && TouchX <= (SET_REV_X + SET_REV_W) &&
               TouchY >= SET_REV_Y && TouchY <= (SET_REV_Y + SET_REV_H)) {
             PhaseDirection = (PhaseDirection == 1) ? -1 : 1;
+            markSettingsDirty();
             sendSettingPacket();
             drawPhaseSequenceCard();
             drawReverseButton();
@@ -1514,6 +1612,7 @@ void loop() {
             if (TouchX >= ADV_COL1_X && TouchX <= (ADV_COL1_X + 80)) {
               if (SoftStartSec > 0) {
                 SoftStartSec--;
+                markSettingsDirty();
                 sendAdvSettingPacket();
                 drawStepCard(ADV_COL1_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Starting", SoftStartSec);
               }
@@ -1522,6 +1621,7 @@ void loop() {
             if (TouchX >= (ADV_COL1_X + ADV_CARD_W - 80) && TouchX <= (ADV_COL1_X + ADV_CARD_W)) {
               if (SoftStartSec < 10) {
                 SoftStartSec++;
+                markSettingsDirty();
                 sendAdvSettingPacket();
                 drawStepCard(ADV_COL1_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Starting", SoftStartSec);
               }
@@ -1530,6 +1630,7 @@ void loop() {
             if (TouchX >= ADV_COL2_X && TouchX <= (ADV_COL2_X + 80)) {
               if (BrakingSec > 0) {
                 BrakingSec--;
+                markSettingsDirty();
                 sendAdvSettingPacket();
                 drawStepCard(ADV_COL2_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Braking", BrakingSec);
               }
@@ -1538,6 +1639,7 @@ void loop() {
             if (TouchX >= (ADV_COL2_X + ADV_CARD_W - 80) && TouchX <= (ADV_COL2_X + ADV_CARD_W)) {
               if (BrakingSec < 10) {
                 BrakingSec++;
+                markSettingsDirty();
                 sendAdvSettingPacket();
                 drawStepCard(ADV_COL2_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Braking", BrakingSec);
               }
@@ -1548,18 +1650,13 @@ void loop() {
           if (TouchY >= ADV_ROW2_Y && TouchY <= (ADV_ROW2_Y + ADV_CARD2_H)) {
             if (TouchX >= ADV_COL1_X && TouchX <= (ADV_COL1_X + ADV_CARD_W)) {
               VfModeEnabled = !VfModeEnabled;
+              markSettingsDirty();
               sendAdvSettingPacket();
               drawVfControlCard();
               return;
             }
             if (TouchX >= ADV_COL2_X && TouchX <= (ADV_COL2_X + ADV_CARD_W)) {
-              OutputFreqHz   = 50;
-              PhaseDirection = 1;
-              SoftStartSec   = 2;
-              BrakingSec     = 2;
-              VfModeEnabled  = false;
-              sendSettingPacket();
-              sendAdvSettingPacket();
+              resetSettingsToDefault();
               draw3PhAdvSettingPage();
               return;
             }
@@ -1633,6 +1730,7 @@ void loop() {
                   if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
                       TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
+                    markSettingsDirty();
                     sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                     drawThreePhaseCards();
                   } else if (TouchX >= (Cards[Index].X + MEAS_CARD_W - 38) && TouchX <= (Cards[Index].X + MEAS_CARD_W - 8) &&
