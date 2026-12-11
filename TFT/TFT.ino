@@ -2520,7 +2520,7 @@ void loop() {
                 TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
               TftDisplay.fillRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
               delay(100);
-              navigateTo(PAGE_1PH_SETTING);
+              navigateTo(PAGE_3PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
               if (!Running3Ph) {
