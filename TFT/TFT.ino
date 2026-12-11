@@ -434,32 +434,31 @@ void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* 
   // خط فاصل أنيق تحت الهيدر
   TftDisplay.drawFastHLine(CardX + 12, CardY + 34, CardW - 24, THEME_SKY_BLUE);
 
-  // زرار التوجل ON/OFF فوق السهم الأبيض
+  // زرار التوجل ON/OFF على اليسار
   int ToggleW = 84;
-  int ToggleH = 24;
-  int ToggleX = CenterX - (ToggleW / 2);
-  int ToggleY = CardY + 42;
+  int ToggleH = 26;
+  int ToggleX = CardX + 14;
+  int ToggleY = CardY + 54;
   uint16_t ToggleBg = IsOn ? THEME_BTN_GREEN : THEME_BG_DARK;
   uint16_t ToggleBorder = IsOn ? THEME_WHITE : THEME_SKY_BLUE;
 
-  TftDisplay.fillRoundRect(ToggleX, ToggleY, ToggleW, ToggleH, 12, ToggleBg);
-  TftDisplay.drawRoundRect(ToggleX, ToggleY, ToggleW, ToggleH, 12, ToggleBorder);
+  TftDisplay.fillRoundRect(ToggleX, ToggleY, ToggleW, ToggleH, 13, ToggleBg);
+  TftDisplay.drawRoundRect(ToggleX, ToggleY, ToggleW, ToggleH, 13, ToggleBorder);
 
   // دائرة المؤشر (Knob) داخل التوجل
-  int KnobX = IsOn ? (ToggleX + ToggleW - 12) : (ToggleX + 12);
-  TftDisplay.fillCircle(KnobX, ToggleY + (ToggleH / 2), 8, THEME_WHITE);
+  int KnobX = IsOn ? (ToggleX + ToggleW - 13) : (ToggleX + 13);
+  TftDisplay.fillCircle(KnobX, ToggleY + (ToggleH / 2), 9, THEME_WHITE);
 
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(THEME_WHITE, ToggleBg);
   TftDisplay.drawString(IsOn ? "ON" : "OFF", IsOn ? (ToggleX + 30) : (ToggleX + ToggleW - 30), ToggleY + (ToggleH / 2) + 1, 2);
 
-  // علامة فتح الصفحة على يمين الجزء السفلي من الكارت (>)
-  int IconX = CardX + CardW - 18;
-  int IconY = CardY + 83;
-  TftDisplay.drawLine(IconX - 5, IconY - 6, IconX + 2, IconY,     THEME_WHITE);
-  TftDisplay.drawLine(IconX - 5, IconY - 5, IconX + 2, IconY + 1, THEME_WHITE);
-  TftDisplay.drawLine(IconX - 5, IconY + 6, IconX + 2, IconY,     THEME_WHITE);
-  TftDisplay.drawLine(IconX - 5, IconY + 5, IconX + 2, IconY - 1, THEME_WHITE);
+  // السهم الأبيض لفتح الصفحة على اليمين (بنفس المحاذاة الرأسية للتوجل)
+  int ArrowY = ToggleY + (ToggleH / 2); // CardY + 67
+  int ArrowStartX = CardX + CardW - 34; // CardX + 134
+  int ArrowEndX   = CardX + CardW - 12; // CardX + 156
+  TftDisplay.fillRect(ArrowStartX, ArrowY - 2, (ArrowEndX - 8) - ArrowStartX, 4, THEME_WHITE);
+  TftDisplay.fillTriangle(ArrowEndX - 9, ArrowY - 7, ArrowEndX - 9, ArrowY + 7, ArrowEndX, ArrowY, THEME_WHITE);
 }
 
 void drawThreePhaseBottomButtons() {
@@ -814,15 +813,16 @@ void loop() {
               for (int Index = 0; Index < 4; Index++) {
                 if (TouchX >= Cards[Index].X && TouchX <= (Cards[Index].X + MEAS_CARD_W) &&
                     TouchY >= Cards[Index].Y && TouchY <= (Cards[Index].Y + MEAS_CARD_H)) {
-                  // تغيير المود عند الضغط على التوجل سويتش نفسه فقط
-                  if (TouchX >= (Cards[Index].X + 40) && TouchX <= (Cards[Index].X + 128) &&
-                      TouchY >= (Cards[Index].Y + 40) && TouchY <= (Cards[Index].Y + 68)) {
+                  // تغيير المود عند الضغط على مساحة التوجل سويتش نفسها فقط
+                  if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
+                      TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
                     Serial.print("Active3PhMode = ");
                     Serial.println(Active3PhMode);
                     drawThreePhaseCards();
-                  } else if (TouchY > (Cards[Index].Y + 68)) {
-                    // فتح صفحة المود عند الضغط على الجزء السفلي من الكارت فقط
+                  } else if (TouchX >= (Cards[Index].X + MEAS_CARD_W - 38) && TouchX <= (Cards[Index].X + MEAS_CARD_W - 8) &&
+                             TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
+                    // فتح صفحة المود عند الضغط على مساحة السهم الأبيض على اليمين فقط
                     navigateTo(Cards[Index].TargetPage);
                   }
                   break;
