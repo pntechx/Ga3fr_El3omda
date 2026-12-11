@@ -2660,18 +2660,14 @@ void loop() {
               if (!Running3Ph) {
                 if (Running1Ph) {
                   showErrorToast("Stop 1-Phase First");
-                } else if (ForceStart == 1) {
-                  Running3Ph = true;
-                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
-                  drawThreePhaseBottomButtons();
-                } else if (!UartConnected) {
-                  showErrorToast("UART Disconnected");
-                } else if (RemoteUsbMode) {
-                  showErrorToast("In USB Mode");
-                } else if (RemoteSysError) {
-                  showErrorToast("System Fault");
                 } else if (Active3PhMode == MOD_3PH_NONE) {
                   showErrorToast("Select a Mode");
+                } else if (ForceStart != 1 && !UartConnected) {
+                  showErrorToast("UART Disconnected");
+                } else if (ForceStart != 1 && RemoteUsbMode) {
+                  showErrorToast("In USB Mode");
+                } else if (ForceStart != 1 && RemoteSysError) {
+                  showErrorToast("System Fault");
                 } else {
                   Running3Ph = true;
                   sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
@@ -2741,20 +2737,16 @@ void loop() {
               if (!Running1Ph) {
                 if (Running3Ph) {
                   showErrorToast("Stop 3-Phase First");
-                } else if (ForceStart == 1) {
-                  Running1Ph = true;
-                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
-                  drawSinglePhaseBottomButtons();
-                } else if (!UartConnected) {
-                  showErrorToast("UART Disconnected");
-                } else if (RemoteUsbMode) {
-                  showErrorToast("In USB Mode");
-                } else if (RemoteSysError) {
-                  showErrorToast("System Fault");
                 } else if (Active1PhMode == MOD_1PH_NONE) {
                   showErrorToast("Select 1Ph Mode");
                 } else if (SinglePhMask == 0) {
                   showErrorToast("Select 1 or 2 Ph");
+                } else if (ForceStart != 1 && !UartConnected) {
+                  showErrorToast("UART Disconnected");
+                } else if (ForceStart != 1 && RemoteUsbMode) {
+                  showErrorToast("In USB Mode");
+                } else if (ForceStart != 1 && RemoteSysError) {
+                  showErrorToast("System Fault");
                 } else {
                   Running1Ph = true;
                   send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
