@@ -76,7 +76,23 @@ float    ModIndex      = 0.86f;         // معامل التعديل (0.00 .. 1.
 uint32_t DeadtimeVal   = 6;             // زمن الميت بوحدة 100ns (2 .. 50 => 200ns .. 5000ns)
 int      Direction     = 1;             // اتجاه الدوران (1 = A-B-C, -1 = A-C-B)
 bool     IsRunning     = false;         // حالة تشغيل الإنفرتر (true = يعمل, false = متوقف)
-bool     AutoPrint     = true;          // تفعيل الطباعة التلقائية للجهود (true / false)
+bool     AutoPrint     = false;         // تفعيل الطباعة التلقائية للجهود (false افتراضياً)
+
+enum InverterRampState {
+  RAMP_IDLE      = 0,                   // الإنفرتر متوقف (0%)
+  RAMP_STARTING  = 1,                   // إقلاع تدريجي Soft Start (0% -> 100%)
+  RAMP_RUNNING   = 2,                   // يعمل بكامل القيمة (100%)
+  RAMP_BRAKING   = 3,                   // إيقاف تدريجي Braking (100% -> 0%)
+  RAMP_REVERSING = 4                    // عكس تتابع تدريجي (نزول -> عكس -> صعود)
+};
+
+int               SoftStartSec     = 2;     // زمن الإقلاع التدريجي بالثواني (0 .. 10 s)
+int               BrakingSec       = 2;     // زمن الإيقاف التدريجي بالثواني (0 .. 10 s)
+bool              VfModeEnabled    = false; // تفعيل ثبات نسبة الجهد للتردد V/f (true / false)
+float             RampGain         = 0.0f;  // معامل التدريج الحالي (0.00 .. 1.00)
+InverterRampState RampState        = RAMP_IDLE; // حالة التدريج الحالية
+int               PendingDirection = 1;     // الاتجاه المطلوب بعد التوقف التدريجي (1 / -1)
+unsigned long     LastRampSendMs   = 0;     // آخر وقت إرسال حالة التدريج للشاشة (ms)
 
 enum ControlSource {
   CTRL_UART2 = 0,                       // التحكم من شاشة الـ TFT عبر UART2
@@ -101,6 +117,8 @@ bool          HasSystemFault  = false;  // وجود خطأ في النظام (أ
 // =========================================================
 void stopInverter() {
   IsRunning = false;
+  RampGain  = 0.0f;
+  RampState = RAMP_IDLE;
   mcpwm_timer_t Timers[3] = { MCPWM_TIMER_0, MCPWM_TIMER_1, MCPWM_TIMER_2 };
   for (int Index = 0; Index < 3; Index++) {
     mcpwm_deadtime_disable(MCPWM_UNIT_0, Timers[Index]);
@@ -120,7 +138,23 @@ void startInverter() {
     PhaseActive[Index] = true;
   }
   IsRunning = true;
+  if (SoftStartSec > 0) {
+    if (RampState == RAMP_IDLE) RampGain = 0.0f;
+    RampState = RAMP_STARTING;
+  } else {
+    RampGain  = 1.0f;
+    RampState = RAMP_RUNNING;
+  }
   Serial.println("\n>>> INVERTER RUNNING <<<");
+}
+
+void requestStopInverter() {
+  if (!IsRunning) return;
+  if (BrakingSec > 0) {
+    RampState = RAMP_BRAKING;
+  } else {
+    stopInverter();
+  }
 }
 
 void applyDeadtime(uint32_t NewDeadtime) {
@@ -176,17 +210,19 @@ void printVoltages() {
 
 void printManual() {
   Serial.println("\n================ USB CONTROL MANUAL ================");
-  Serial.println(" [SOURCE]   usb  = Switch to PC (disconnect TFT)");
-  Serial.println("            uart = Switch back to TFT (UART2)");
-  Serial.println(" [POWER]    o    = Start Inverter (ON)");
-  Serial.println("            x    = Stop Inverter  (OFF - Gates LOW)");
-  Serial.println(" [MODES]    s=SPWM | v=SVPWM | q=SQ180 | w=SQ120");
-  Serial.println(" [TUNING]   m80    = Mod Index 80%    (10..100)");
-  Serial.println("            c10000 = Sw. Freq 10kHz   (100..100000)");
-  Serial.println("            f50    = Out Freq 50Hz    (1..200)");
-  Serial.println("            d6     = Deadtime 600ns   (2..50 x100ns)");
-  Serial.println("            r      = Reverse Direction");
-  Serial.println(" [INFO]     p=Toggle Auto Print | ?=Status | h=Help");
+  Serial.println(" [SOURCE]   usb        = Switch to PC (disconnect TFT)");
+  Serial.println("            uart       = Switch to TFT (UART2)");
+  Serial.println(" [POWER]    on / start = Start Inverter");
+  Serial.println("            off / stop = Stop Inverter (All Gates LOW)");
+  Serial.println(" [MODES]    spwm | svpwm | sq180 | sq120");
+  Serial.println(" [TUNING]   mod 80     = Mod Index 80%    (10..100)");
+  Serial.println("            freq 10000 = Sw. Freq 10kHz   (100..100000)");
+  Serial.println("            out 50     = Out Freq 50Hz    (1..200)");
+  Serial.println("            dead 6     = Deadtime 600ns   (2..50 x100ns)");
+  Serial.println("            rev        = Reverse Phase Direction");
+  Serial.println(" [INFO]     print      = Toggle Auto Voltage Print");
+  Serial.println("            status     = Show Current Status");
+  Serial.println("            help       = Show This Manual");
   Serial.println("====================================================\n");
 }
 
@@ -202,10 +238,12 @@ void switchToUsbControl(bool IsForced, const char* Reason) {
 void switchToUart2Control(const char* Reason) {
   if (IsRunning) stopInverter();
   ForceUsbMode    = false;
+  HasUartRx       = false;
   ActiveControl   = CTRL_UART2;
   BootWaitStartMs = millis();
   Serial.print("\n[MODE] ");
   Serial.println(Reason);
+  printManual();
 }
 
 void printStatus() {
@@ -245,12 +283,12 @@ void processCommand(String Cmd) {
     switchToUsbControl(true, "Forced USB Control (UART2 disconnected).");
     return;
   } else if (LowerCmd == "uart") {
-    switchToUart2Control("Switched back to UART2 (Waiting for TFT...).");
+    switchToUart2Control("Switched to UART2 (Waiting 3s for TFT...).");
     return;
   } else if (LowerCmd == "h" || LowerCmd == "help") {
     printManual();
     return;
-  } else if (LowerCmd == "?") {
+  } else if (LowerCmd == "?" || LowerCmd == "status") {
     printStatus();
     return;
   }
@@ -264,55 +302,63 @@ void processCommand(String Cmd) {
   char   Key    = LowerCmd.charAt(0);
   String ValStr = Cmd.substring(1);
 
-  if (Key == 's') {
+  if (LowerCmd == "spwm" || Key == 's') {
     CurrentMode = MODE_SPWM;
     Serial.println("[CMD] Mode -> SPWM");
-  } else if (Key == 'v') {
+  } else if (LowerCmd == "svpwm" || Key == 'v') {
     CurrentMode = MODE_SVPWM;
     Serial.println("[CMD] Mode -> SVPWM (Space Vector Modulation)");
-  } else if (Key == 'q') {
+  } else if (LowerCmd == "sq180" || Key == 'q') {
     CurrentMode = MODE_SQUARE;
     Serial.println("[CMD] Mode -> SQUARE WAVE (180 deg)");
-  } else if (Key == 'w') {
+  } else if (LowerCmd == "sq120" || Key == 'w') {
     CurrentMode = MODE_SQUARE_120;
     Serial.println("[CMD] Mode -> SQUARE WAVE (120 deg)");
-  } else if (Key == 'x') {
+  } else if (LowerCmd == "off" || LowerCmd == "stop" || Key == 'x') {
     stopInverter();
-  } else if (Key == 'o') {
+  } else if (LowerCmd == "on" || LowerCmd == "start" || Key == 'o') {
     if (!IsRunning) startInverter();
     else Serial.println("[INFO] Already running.");
-  } else if (Key == 'r') {
+  } else if (LowerCmd == "rev" || Key == 'r') {
     Direction = -Direction;
     Serial.println(Direction == 1 ? "[CMD] Direction -> FORWARD (A-B-C)" : "[CMD] Direction -> REVERSE (A-C-B)");
-  } else if (Key == 'p') {
+  } else if (LowerCmd == "print" || Key == 'p') {
     AutoPrint = !AutoPrint;
     Serial.print("[CMD] Auto Voltage Print -> "); Serial.println(AutoPrint ? "ON" : "OFF");
-  } else if (Key == 'f') {
-    float NewFreq = ValStr.toFloat();
+  } else if (LowerCmd.startsWith("out") || Key == 'f') {
+    String NumStr = LowerCmd.startsWith("out") ? Cmd.substring(3) : ValStr;
+    NumStr.trim();
+    float NewFreq = NumStr.toFloat();
     if (NewFreq >= 1.0f && NewFreq <= 200.0f) {
       OutputFreq = NewFreq;
       Serial.print("[CMD] Output Freq -> "); Serial.print(OutputFreq, 1); Serial.println(" Hz");
     } else {
-      Serial.println("[ERR] Invalid! Use f1 to f200 (Hz).");
+      Serial.println("[ERR] Invalid! Use 'out 50' (1 to 200 Hz).");
     }
-  } else if (Key == 'm') {
-    float NewMod = ValStr.toFloat();
+  } else if (LowerCmd.startsWith("mod") || Key == 'm') {
+    String NumStr = LowerCmd.startsWith("mod") ? Cmd.substring(3) : ValStr;
+    NumStr.trim();
+    float NewMod = NumStr.toFloat();
     if (NewMod >= 10.0f && NewMod <= 100.0f) {
       ModIndex = NewMod / 100.0f;
       Serial.print("[CMD] Modulation Index -> "); Serial.print(NewMod, 0); Serial.println(" %");
     } else {
-      Serial.println("[ERR] Invalid! Use m10 to m100 (%).");
+      Serial.println("[ERR] Invalid! Use 'mod 80' (10 to 100 %).");
     }
-  } else if (Key == 'd') {
-    long NewDead = ValStr.toInt();
+  } else if (LowerCmd.startsWith("dead") || Key == 'd') {
+    String NumStr = LowerCmd.startsWith("dead") ? Cmd.substring(4) : ValStr;
+    NumStr.trim();
+    long NewDead = NumStr.toInt();
     if (NewDead >= 2 && NewDead <= 50) {
       applyDeadtime((uint32_t)NewDead);
       Serial.print("[CMD] Deadtime -> "); Serial.print(DeadtimeVal * 100); Serial.println(" ns");
     } else {
-      Serial.println("[ERR] Invalid! Use d2 to d50 (200ns to 5000ns).");
+      Serial.println("[ERR] Invalid! Use 'dead 6' (2 to 50 => 200ns to 5000ns).");
     }
-  } else if (Key == 'c' || isDigit(Key)) {
-    long NewCarrier = (Key == 'c') ? ValStr.toInt() : Cmd.toInt();
+  } else if (LowerCmd.startsWith("freq") || Key == 'c' || isDigit(Key)) {
+    String NumStr = LowerCmd.startsWith("freq") ? Cmd.substring(4) : ((Key == 'c') ? ValStr : Cmd);
+    NumStr.trim();
+    long NewCarrier = NumStr.toInt();
     if (NewCarrier >= 100 && NewCarrier <= 100000) {
       SwitchingFreq = (uint32_t)NewCarrier;
       mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
@@ -320,10 +366,10 @@ void processCommand(String Cmd) {
       mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
       Serial.print("[CMD] Switching Freq -> "); Serial.print(SwitchingFreq); Serial.println(" Hz");
     } else {
-      Serial.println("[ERR] Invalid! Carrier freq must be 100 to 100000 Hz.");
+      Serial.println("[ERR] Invalid! Use 'freq 10000' (100 to 100000 Hz).");
     }
   } else {
-    Serial.println("[ERR] Unknown command. Type 'h' for manual or '?' for status.");
+    Serial.println("[ERR] Unknown command. Type 'help' for manual or 'status' for info.");
   }
 }
 
@@ -353,10 +399,16 @@ void sendMeasPacket() {
 }
 
 void handleUart2Line(const char* Line) {
-  // تجاهل أوامر الشاشة تماماً أثناء القفل اليدوي على اللاب
-  if (ForceUsbMode) return;
-
+  // الرد على PING بحالة النظام الحالية حتى لو كان التحكم مقفولاً على USB
   if (strcmp(Line, "PING") == 0) {
+    if (HasSystemFault) {
+      Serial2.println("STAT,ERR");
+      return;
+    }
+    if (ForceUsbMode) {
+      Serial2.println("STAT,USB");
+      return;
+    }
     HasUartRx = true;
     LastUartRxTime = millis();
     if (ActiveControl != CTRL_UART2) {
@@ -365,6 +417,9 @@ void handleUart2Line(const char* Line) {
     Serial2.println("PONG");
     return;
   }
+
+  // تجاهل أوامر CTRL تماماً أثناء القفل اليدوي على اللاب
+  if (ForceUsbMode) return;
 
   if (strncmp(Line, "CTRL,", 5) == 0) {
     int  RunVal  = 0;                   // 0 = إيقاف, 1 = تشغيل
@@ -404,11 +459,55 @@ void handleUart2Line(const char* Line) {
 
       // التشغيل فقط إذا كان RUN=1 ومود مختار (1..4)
       if (RunVal == 1 && ModeVal >= 1 && ModeVal <= 4) {
-        if (!IsRunning) startInverter();
+        if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
       } else {
-        if (IsRunning) stopInverter();
+        requestStopInverter();
       }
 
+      Serial2.println("ACK");
+    }
+    return;
+  }
+
+  if (strncmp(Line, "SET,", 4) == 0) {
+    float NewOutFreq = 50.0f;
+    int   NewDir     = 1;
+
+    if (sscanf(Line + 4, "OUTFREQ=%f,DIR=%d", &NewOutFreq, &NewDir) == 2) {
+      HasUartRx = true;
+      LastUartRxTime = millis();
+      if (ActiveControl != CTRL_UART2) {
+        switchToUart2Control("UART2 SET received -> Switched to TFT Control.");
+      }
+
+      if (NewOutFreq >= 1.0f && NewOutFreq <= 200.0f) {
+        OutputFreq = NewOutFreq;
+      }
+      if ((NewDir == 1 || NewDir == -1) && NewDir != Direction) {
+        PendingDirection = NewDir;
+        if (IsRunning && (BrakingSec > 0 || SoftStartSec > 0)) {
+          RampState = RAMP_REVERSING;
+        } else {
+          Direction = NewDir;
+        }
+      }
+
+      Serial2.println("ACK");
+    }
+    return;
+  }
+
+  if (strncmp(Line, "ADV,", 4) == 0) {
+    int NewStart = 2;
+    int NewBrake = 2;
+    int NewVf    = 0;
+
+    if (sscanf(Line + 4, "START=%d,BRAKE=%d,VF=%d", &NewStart, &NewBrake, &NewVf) == 3) {
+      HasUartRx = true;
+      LastUartRxTime = millis();
+      SoftStartSec  = constrain(NewStart, 0, 10);
+      BrakingSec    = constrain(NewBrake, 0, 10);
+      VfModeEnabled = (NewVf != 0);
       Serial2.println("ACK");
     }
   }
@@ -558,11 +657,29 @@ void setup() {
 // 10. الحلقة الرئيسية (Main Loop)
 //     تدير استقبال الأوامر، فحص مصدر التحكم، أخذ عينات الجهد (2kHz)، وتحديث الـ PWM (5kHz)
 // =========================================================
+void sendRampStatusPacket() {
+  if (ForceUsbMode) return;
+  unsigned long Now = millis();
+  static InverterRampState LastSentState = RAMP_IDLE;
+  if ((Now - LastRampSendMs < 200UL) && (RampState == LastSentState)) return;
+
+  LastRampSendMs = Now;
+  LastSentState  = RampState;
+
+  const char* StateNames[5] = { "IDLE", "STARTING", "RUNNING", "BRAKING", "REVERSING" };
+  int Pct = constrain((int)roundf(RampGain * 100.0f), 0, 100);
+
+  char Packet[48];
+  snprintf(Packet, sizeof(Packet), "RAMP,%s,%d", StateNames[(int)RampState], Pct);
+  Serial2.println(Packet);
+}
+
 void loop() {
   handleSerial();
   processUart2Rx();
   updateControlSource();
   updateStatusLed();
+  sendRampStatusPacket();
 
   static unsigned long LastSampleMicros = 0; // آخر وقت قراءة عينة ADC (us)
   static unsigned long LastPrintMillis  = 0; // آخر وقت حساب وإرسال RMS (ms)
@@ -614,6 +731,52 @@ void loop() {
   if (NowPwmMicros - LastMicros >= 200) {
     LastMicros += 200;
 
+    // تحديث حالة الإقلاع والإيقاف التدريجي وعكس الاتجاه
+    if (RampState == RAMP_STARTING) {
+      if (SoftStartSec <= 0) {
+        RampGain  = 1.0f;
+        RampState = RAMP_RUNNING;
+      } else {
+        RampGain += StepDt / (float)SoftStartSec;
+        if (RampGain >= 1.0f) {
+          RampGain  = 1.0f;
+          RampState = RAMP_RUNNING;
+        }
+      }
+    } else if (RampState == RAMP_BRAKING) {
+      if (BrakingSec <= 0) {
+        stopInverter();
+        return;
+      }
+      RampGain -= StepDt / (float)BrakingSec;
+      if (RampGain <= 0.0f) {
+        stopInverter();
+        return;
+      }
+    } else if (RampState == RAMP_REVERSING) {
+      if (BrakingSec <= 0) {
+        RampGain = 0.0f;
+      } else {
+        RampGain -= StepDt / (float)BrakingSec;
+      }
+      if (RampGain <= 0.0f) {
+        RampGain  = 0.0f;
+        Direction = PendingDirection;
+        if (SoftStartSec > 0) {
+          RampState = RAMP_STARTING;
+        } else {
+          RampGain  = 1.0f;
+          RampState = RAMP_RUNNING;
+        }
+      }
+    }
+
+    float EffectiveMod = ModIndex;
+    if (VfModeEnabled) {
+      EffectiveMod *= constrain(OutputFreq / 50.0f, 0.1f, 1.0f);
+    }
+    EffectiveMod *= RampGain;
+
     // تحريك الزاوية حسب تردد الخرج والاتجاه
     PhaseAngle += Direction * (2.0f * PI * OutputFreq * StepDt);
     if (PhaseAngle >= 2.0f * PI) PhaseAngle -= 2.0f * PI;
@@ -628,14 +791,14 @@ void loop() {
 
     if (CurrentMode == MODE_SPWM) {
       // SPWM عادي
-      DutyA = 50.0f + (50.0f * ModIndex * sin(AngA));
-      DutyB = 50.0f + (50.0f * ModIndex * sin(AngB));
-      DutyC = 50.0f + (50.0f * ModIndex * sin(AngC));
+      DutyA = 50.0f + (50.0f * EffectiveMod * sin(AngA));
+      DutyB = 50.0f + (50.0f * EffectiveMod * sin(AngB));
+      DutyC = 50.0f + (50.0f * EffectiveMod * sin(AngC));
 
     } else if (CurrentMode == MODE_SVPWM) {
       // SVPWM (Space Vector Modulation باستخدام Min-Max Zero-Sequence Injection)
       // معامل 1.1547 = (2 / sqrt(3)) لاستغلال كامل جهد الـ DC Bus
-      const float SvGain = 1.1547005f * ModIndex;
+      const float SvGain = 1.1547005f * EffectiveMod;
       float Va = SvGain * sin(AngA);
       float Vb = SvGain * sin(AngB);
       float Vc = SvGain * sin(AngC);
