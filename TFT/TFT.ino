@@ -115,7 +115,10 @@ enum PageID {
   PAGE_3PH_SQ180     = 5,
   PAGE_3PH_SQ120     = 6,
   PAGE_3PH_SETTING   = 7,
-  PAGE_3PH_ADV_SET   = 8
+  PAGE_3PH_ADV_SET   = 8,
+  PAGE_1PH_SPWM      = 9,
+  PAGE_1PH_UNIPOLAR  = 10,
+  PAGE_1PH_SQUARE    = 11
   // أي صفحة جديدة هتتضاف مستقبلاً تتحط هنا في الـ enum
 };
 
@@ -134,16 +137,26 @@ enum ThreePhaseSubMode {
   MOD_3PH_SQ120 = 4
 };
 
+enum SinglePhaseSubMode {
+  MOD_1PH_NONE     = 0,
+  MOD_1PH_SPWM     = 1,
+  MOD_1PH_UNIPOLAR = 2,
+  MOD_1PH_SQUARE   = 3
+};
+
 // سجل الصفحات (History Stack) للتنقل للأمام والخلف مثل المتصفح
 #define MAX_HISTORY 20
 PageID PageHistory[MAX_HISTORY];       // مصفوفة سجل الصفحات (0 .. MAX_HISTORY-1)
 int HistoryIndex    = -1;              // المؤشر الحالي في السجل (-1 .. MAX_HISTORY-1)
 int HistoryMaxIndex = -1;              // أقصى صفحة تم الوصول إليها للأمام (-1 .. MAX_HISTORY-1)
 
-PageID            CurrentPage   = PAGE_WELCOME; // الصفحة المعروضة حالياً (PAGE_WELCOME .. PAGE_3PH_SETTING)
-SystemMode        CurrentMode   = MODE_NONE;    // المود الجانبي النشط (NONE / MEAS / 3PH / 1PH)
-ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE; // مود الـ 3-Phase الفعال (0=NONE .. 4=SQ120)
-bool              SystemRunning = false;        // حالة تشغيل السيستم (false = متوقف, true = يعمل)
+PageID             CurrentPage   = PAGE_WELCOME; // الصفحة المعروضة حالياً (PAGE_WELCOME .. PAGE_1PH_SQUARE)
+SystemMode         CurrentMode   = MODE_NONE;    // المود الجانبي النشط (NONE / MEAS / 3PH / 1PH)
+ThreePhaseSubMode  Active3PhMode = MOD_3PH_NONE; // مود الـ 3-Phase الفعال (0=NONE .. 4=SQ120)
+SinglePhaseSubMode Active1PhMode = MOD_1PH_NONE; // مود الـ 1-Phase الفعال (0=NONE .. 3=SQUARE)
+uint8_t            SinglePhMask  = 0x03;         // قناع الفازات المختارة في 1-Phase (bit0=A, bit1=B, bit2=C)
+bool               RunningIn1Ph  = false;        // هل التشغيل الحالي في وضع 1-Phase
+bool               SystemRunning = false;        // حالة تشغيل السيستم (false = متوقف, true = يعمل)
 int               ForceStart    = 1;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
 bool              ToastActive   = false;        // حالة ظهور رسالة الخطأ العائمة
 unsigned long     ToastExpireMs = 0;            // وقت اختفاء رسالة الخطأ العائمة (ms)
@@ -159,6 +172,13 @@ ThreePhaseConfig ThreePhConfigs[4] = {
   { 80, 10000 }, // SPWM
   { 100, 1000 }, // Square 180
   { 100, 1000 }  // Square 120
+};
+
+// إعدادات كل مود من الـ 3 في Single Phase (SPWM, Unipolar, Square)
+ThreePhaseConfig SinglePhConfigs[3] = {
+  { 80, 10000 }, // 1Ph SPWM
+  { 80, 10000 }, // 1Ph Unipolar
+  { 100, 1000 }  // 1Ph Square
 };
 
 int  OutputFreqHz   = 50;    // تردد الخرج المشترك للـ 3-Phase (1 .. 200 Hz)
@@ -217,6 +237,7 @@ uint8_t UartRxLen = 0;                  // طول السطر الحالي في �
 void drawUartStatusDot();
 void updateNavBarStatusBanner();
 void sendControlPacket(int ConfigIdx);
+void send1PhControlPacket(int ConfigIdx);
 void processUartRx();
 void updateUartLinkStatus();
 void renderCurrentPage();
@@ -260,10 +281,23 @@ void loadSettingsFromEeprom() {
   SoftStartSec   = constrain(SettingsPrefs.getInt("sstart", 2), 0, 10);
   BrakingSec     = constrain(SettingsPrefs.getInt("brake", 2), 0, 10);
   VfModeEnabled  = SettingsPrefs.getBool("vfmode", false);
+
+  Active1PhMode  = (SinglePhaseSubMode)constrain(SettingsPrefs.getInt("mode1ph", (int)MOD_1PH_NONE), 0, 3);
+  SinglePhMask   = (uint8_t)constrain(SettingsPrefs.getInt("mask1ph", 3), 0, 7);
+  const int  Def1Mod[3]  = { 80, 80, 100 };
+  const long Def1Freq[3] = { 10000, 10000, 1000 };
+  for (int Idx = 0; Idx < 3; Idx++) {
+    char KeyM[10], KeyF[10];
+    snprintf(KeyM, sizeof(KeyM), "s1m%d", Idx);
+    snprintf(KeyF, sizeof(KeyF), "s1f%d", Idx);
+    SinglePhConfigs[Idx].ModIndex     = constrain(SettingsPrefs.getInt(KeyM, Def1Mod[Idx]), 0, 100);
+    SinglePhConfigs[Idx].SwitchFreqHz = constrain(SettingsPrefs.getLong(KeyF, Def1Freq[Idx]), 100L, 60000L);
+  }
   SettingsPrefs.end();
 
   // أمان: لا يُحفظ التشغيل أبداً ويبدأ الإنفرتر متوقفاً دائماً بعد أي Reset
   SystemRunning = false;
+  RunningIn1Ph  = false;
 }
 
 void saveSettingsToEeprom() {
@@ -281,6 +315,16 @@ void saveSettingsToEeprom() {
   SettingsPrefs.putInt("sstart", SoftStartSec);
   SettingsPrefs.putInt("brake", BrakingSec);
   SettingsPrefs.putBool("vfmode", VfModeEnabled);
+
+  SettingsPrefs.putInt("mode1ph", (int)Active1PhMode);
+  SettingsPrefs.putInt("mask1ph", (int)SinglePhMask);
+  for (int Idx = 0; Idx < 3; Idx++) {
+    char KeyM[10], KeyF[10];
+    snprintf(KeyM, sizeof(KeyM), "s1m%d", Idx);
+    snprintf(KeyF, sizeof(KeyF), "s1f%d", Idx);
+    SettingsPrefs.putInt(KeyM, SinglePhConfigs[Idx].ModIndex);
+    SettingsPrefs.putLong(KeyF, SinglePhConfigs[Idx].SwitchFreqHz);
+  }
   SettingsPrefs.end();
 
   SettingsDirty = false;
@@ -303,17 +347,23 @@ void resetSettingsToDefault() {
   SettingsPrefs.end();
   SettingsDirty = false;
 
-  Active3PhMode     = MOD_3PH_NONE;
-  ThreePhConfigs[0] = { 80, 10000 };
-  ThreePhConfigs[1] = { 80, 10000 };
-  ThreePhConfigs[2] = { 100, 1000 };
-  ThreePhConfigs[3] = { 100, 1000 };
-  OutputFreqHz      = 50;
-  PhaseDirection    = 1;
-  SoftStartSec      = 2;
-  BrakingSec        = 2;
-  VfModeEnabled     = false;
-  SystemRunning     = false;
+  Active3PhMode      = MOD_3PH_NONE;
+  ThreePhConfigs[0]  = { 80, 10000 };
+  ThreePhConfigs[1]  = { 80, 10000 };
+  ThreePhConfigs[2]  = { 100, 1000 };
+  ThreePhConfigs[3]  = { 100, 1000 };
+  Active1PhMode      = MOD_1PH_NONE;
+  SinglePhMask       = 0x03;
+  SinglePhConfigs[0] = { 80, 10000 };
+  SinglePhConfigs[1] = { 80, 10000 };
+  SinglePhConfigs[2] = { 100, 1000 };
+  OutputFreqHz       = 50;
+  PhaseDirection     = 1;
+  SoftStartSec       = 2;
+  BrakingSec         = 2;
+  VfModeEnabled      = false;
+  SystemRunning      = false;
+  RunningIn1Ph       = false;
 
   sendControlPacket(-1);
   sendSettingPacket();
@@ -385,6 +435,18 @@ void sendControlPacket(int ConfigIdx) {
   char Packet[64];
   snprintf(Packet, sizeof(Packet), "CTRL,RUN=%d,MODE=%d,MOD=%d,FREQ=%ld",
            SystemRunning ? 1 : 0, (int)Active3PhMode, ModVal, FreqVal);
+
+  Serial2.println(Packet);
+  Serial.println(Packet);
+}
+
+void send1PhControlPacket(int ConfigIdx) {
+  int ModVal   = (ConfigIdx >= 0 && ConfigIdx < 3) ? SinglePhConfigs[ConfigIdx].ModIndex : 0;
+  long FreqVal = (ConfigIdx >= 0 && ConfigIdx < 3) ? SinglePhConfigs[ConfigIdx].SwitchFreqHz : 0;
+
+  char Packet[64];
+  snprintf(Packet, sizeof(Packet), "1PH,RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
+           SystemRunning ? 1 : 0, (int)Active1PhMode, (int)SinglePhMask, ModVal, FreqVal);
 
   Serial2.println(Packet);
   Serial.println(Packet);
@@ -561,7 +623,9 @@ void updateNavBarStatusBanner() {
 void forceSystemStopOnDisconnect() {
   if (SystemRunning) {
     SystemRunning = false;
-    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_THREE_PHASE) {
+    RunningIn1Ph  = false;
+    if (CurrentPage == PAGE_MAIN &&
+        (CurrentMode == MODE_THREE_PHASE || CurrentMode == MODE_SINGLE_PHASE)) {
       drawThreePhaseBottomButtons();
     }
   }
@@ -569,7 +633,11 @@ void forceSystemStopOnDisconnect() {
 
 void syncAllSettingsToController() {
   forceSystemStopOnDisconnect();
-  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+  if (CurrentMode == MODE_SINGLE_PHASE) {
+    send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+  } else {
+    sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+  }
   sendSettingPacket();
   sendAdvSettingPacket();
 }
@@ -1002,6 +1070,59 @@ void drawThreePhaseCards() {
   drawThreePhaseBottomButtons();
 }
 
+void drawSinglePhaseSelectorCard(int CardX, int CardY, int CardW, int CardH) {
+  TftDisplay.fillRoundRect(CardX, CardY, CardW, CardH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(CardX, CardY, CardW, CardH, 10, (SinglePhMask != 0) ? THEME_BTN_GREEN : THEME_SKY_BLUE);
+
+  int CenterX = CardX + (CardW / 2);
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Phase", CenterX, CardY + 17, 4);
+  TftDisplay.drawFastHLine(CardX + 12, CardY + 34, CardW - 24, THEME_SKY_BLUE);
+
+  const char* PhLabels[3] = { "A", "B", "C" };
+  int ColStep = CardW / 3; // ~56px
+  int BoxSize = 24;
+  int BoxY    = CardY + 42;
+
+  for (int Idx = 0; Idx < 3; Idx++) {
+    int Cx   = CardX + (ColStep * Idx) + (ColStep / 2);
+    int BoxX = Cx - (BoxSize / 2);
+    bool Checked = (SinglePhMask & (1 << Idx)) != 0;
+
+    uint16_t BoxBg = Checked ? THEME_BTN_GREEN : THEME_BG_DARK;
+    uint16_t BoxBd = Checked ? THEME_WHITE     : THEME_SKY_BLUE;
+    TftDisplay.fillRoundRect(BoxX, BoxY, BoxSize, BoxSize, 5, BoxBg);
+    TftDisplay.drawRoundRect(BoxX, BoxY, BoxSize, BoxSize, 5, BoxBd);
+
+    if (Checked) {
+      // رسم علامة صح بيضاء واضحة داخل المربع
+      TftDisplay.drawLine(BoxX + 5, BoxY + 12, BoxX + 10, BoxY + 18, THEME_WHITE);
+      TftDisplay.drawLine(BoxX + 5, BoxY + 13, BoxX + 10, BoxY + 19, THEME_WHITE);
+      TftDisplay.drawLine(BoxX + 10, BoxY + 18, BoxX + 19, BoxY + 7, THEME_WHITE);
+      TftDisplay.drawLine(BoxX + 10, BoxY + 19, BoxX + 19, BoxY + 8, THEME_WHITE);
+    }
+
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(Checked ? THEME_WHITE : THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+    TftDisplay.drawString(PhLabels[Idx], Cx, BoxY + BoxSize + 15, 4);
+  }
+}
+
+void drawSinglePhaseCards() {
+  int Col1X = CONTENT_X;
+  int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
+  int Row1Y = CONTENT_Y;
+  int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
+
+  drawThreePhaseCard(Col1X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "SPWM",     (Active1PhMode == MOD_1PH_SPWM));
+  drawThreePhaseCard(Col2X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "Unipolar", (Active1PhMode == MOD_1PH_UNIPOLAR));
+  drawSinglePhaseSelectorCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H);
+  drawThreePhaseCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "Square",   (Active1PhMode == MOD_1PH_SQUARE));
+
+  drawThreePhaseBottomButtons();
+}
+
 // دالة لتحديث قيم القياسات فقط بدون إعادة رسم الشاشة (للاستخدام مع الـ Communication لاحقاً)
 void updateMeasureValues() {
   if (CurrentPage != PAGE_MAIN || CurrentMode != MODE_MEASUREMENTS) return;
@@ -1059,7 +1180,7 @@ void drawActiveModeContent() {
       drawThreePhaseCards();
       break;
     case MODE_SINGLE_PHASE:
-      drawPlaceholderPanel("Single Phase");
+      drawSinglePhaseCards();
       break;
     case MODE_NONE:
     default:
@@ -1153,12 +1274,22 @@ void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const cha
 
 int getModPageIndex(PageID Page) {
   switch (Page) {
-    case PAGE_3PH_SVM:   return 0;
-    case PAGE_3PH_SPWM:  return 1;
-    case PAGE_3PH_SQ180: return 2;
-    case PAGE_3PH_SQ120: return 3;
-    default:             return -1;
+    case PAGE_3PH_SVM:      return 0;
+    case PAGE_3PH_SPWM:     return 1;
+    case PAGE_3PH_SQ180:    return 2;
+    case PAGE_3PH_SQ120:    return 3;
+    case PAGE_1PH_SPWM:     return 4;
+    case PAGE_1PH_UNIPOLAR: return 5;
+    case PAGE_1PH_SQUARE:   return 6;
+    default:                return -1;
   }
+}
+
+ThreePhaseConfig& getModConfig(int ModeIdx) {
+  if (ModeIdx >= 4 && ModeIdx <= 6) {
+    return SinglePhConfigs[ModeIdx - 4];
+  }
+  return ThreePhConfigs[constrain(ModeIdx, 0, 3)];
 }
 
 void drawModWaveform(int ModeIdx) {
@@ -1183,9 +1314,10 @@ void drawModWaveform(int ModeIdx) {
   TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
   TftDisplay.drawString("Expected Phase Output (Van)", MOD_PLOT_X + 12, MOD_PLOT_Y + 6, 2);
 
-  float ModRatio = ThreePhConfigs[ModeIdx].ModIndex / 100.0f;
+  ThreePhaseConfig& Cfg = getModConfig(ModeIdx);
+  float ModRatio = Cfg.ModIndex / 100.0f;
   // كثافة النبضات المرسومة تتغير بصرياً مع تردد التبديل (100Hz .. 60kHz)
-  int CarrierCycles = map(ThreePhConfigs[ModeIdx].SwitchFreqHz, 100, 60000, 8, 42);
+  int CarrierCycles = map(Cfg.SwitchFreqHz, 100, 60000, 8, 42);
   CarrierCycles = constrain(CarrierCycles, 8, 42);
 
   int PrevX = InnerX;
@@ -1204,12 +1336,30 @@ void drawModWaveform(int ModeIdx) {
       float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
       float Step = (fabsf(Ref) > fabsf(Tri)) ? ((Ref >= 0) ? 0.85f : -0.85f) : ((Ref >= 0) ? 0.35f : -0.35f);
       NormOut = (ModRatio < 0.02f) ? 0.0f : Step;
-    } else if (ModeIdx == 1) {
+    } else if (ModeIdx == 1 || ModeIdx == 4) {
       // SPWM: مقارنة الجيب مع المثلث
       float Ref = ModRatio * sinf(PhaseRad);
       RefWave = Ref;
       float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
       NormOut = (ModRatio < 0.02f) ? 0.0f : ((Ref >= Tri) ? 0.90f : -0.90f);
+    } else if (ModeIdx == 5) {
+      // 1Ph Unipolar SPWM: موجة ثلاثية المستويات (+Vdc, 0, -Vdc)
+      float Ref = ModRatio * sinf(PhaseRad);
+      RefWave = Ref;
+      float TriPos = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+      float Tri    = (TriPos < 0.5f) ? (TriPos * 2.0f) : ((1.0f - TriPos) * 2.0f);
+      if (ModRatio < 0.02f) {
+        NormOut = 0.0f;
+      } else if (Ref >= 0.0f) {
+        NormOut = (Ref >= Tri) ? 0.90f : 0.0f;
+      } else {
+        NormOut = (-Ref >= Tri) ? -0.90f : 0.0f;
+      }
+    } else if (ModeIdx == 6) {
+      // 1Ph Square: موجة مربعة 180 درجة مقطعة بالـ PWM
+      float Env = (sinf(PhaseRad) >= 0.0f) ? 0.85f : -0.85f;
+      float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+      NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
     } else if (ModeIdx == 2) {
       // Square 180: موجة سداسية الخطوات (±Vdc/3, ±2Vdc/3) مقطعة بالـ PWM حسب ModRatio و CarrierCycles
       float Deg = (360.0f * Px) / (float)InnerW;
@@ -1243,7 +1393,7 @@ void drawModWaveform(int ModeIdx) {
       } else {
         TftDisplay.drawPixel(CurX, CurY, THEME_SKY_BLUE);
       }
-      if (ModeIdx == 0 || ModeIdx == 1) {
+      if (ModeIdx == 0 || ModeIdx == 1 || ModeIdx == 4 || ModeIdx == 5) {
         int RefY = MidY - (int)(RefWave * AmpMax * 0.85f);
         TftDisplay.drawPixel(CurX, RefY, THEME_BTN_GREEN);
       }
@@ -1282,13 +1432,14 @@ void drawSingleSliderBox(int BoxX, const char* Title, const char* ValueText, flo
 }
 
 void drawModSliders(int ModeIdx) {
+  ThreePhaseConfig& Cfg = getModConfig(ModeIdx);
   char ModBuf[16];
-  snprintf(ModBuf, sizeof(ModBuf), "%d%%", ThreePhConfigs[ModeIdx].ModIndex);
-  float ModRatio = ThreePhConfigs[ModeIdx].ModIndex / 100.0f;
+  snprintf(ModBuf, sizeof(ModBuf), "%d%%", Cfg.ModIndex);
+  float ModRatio = Cfg.ModIndex / 100.0f;
   drawSingleSliderBox(MOD_SLIDER1_X, "Mod Index", ModBuf, ModRatio);
 
   char FreqBuf[16];
-  long Freq = ThreePhConfigs[ModeIdx].SwitchFreqHz;
+  long Freq = Cfg.SwitchFreqHz;
   if (Freq >= 1000) {
     snprintf(FreqBuf, sizeof(FreqBuf), "%.1f kHz", Freq / 1000.0f);
   } else {
@@ -1299,7 +1450,7 @@ void drawModSliders(int ModeIdx) {
 }
 
 void drawModDetailPage(PageID Page) {
-  const char* Titles[4] = { "SVM", "SPWM", "Square 180", "Square 120" };
+  const char* Titles[7] = { "SVM", "SPWM", "Square 180", "Square 120", "1Ph SPWM", "1Ph Unipolar", "1Ph Square" };
   int ModeIdx = getModPageIndex(Page);
   if (ModeIdx < 0) return;
 
@@ -1629,6 +1780,9 @@ void renderCurrentPage() {
     case PAGE_3PH_SPWM:
     case PAGE_3PH_SQ180:
     case PAGE_3PH_SQ120:
+    case PAGE_1PH_SPWM:
+    case PAGE_1PH_UNIPOLAR:
+    case PAGE_1PH_SQUARE:
       drawModDetailPage(CurrentPage);
       break;
     case PAGE_3PH_SETTING:
@@ -1833,15 +1987,16 @@ void loop() {
           }
         }
 
-        // 4. فحص السلايدرز داخل صفحات المودات الأربعة
+        // 4. فحص السلايدرز داخل صفحات المودات (3Ph و 1Ph)
         if (ActiveModIdx >= 0 && TouchY >= (MOD_SLIDER_Y - 6) && TouchY <= (MOD_SLIDER_Y + MOD_SLIDER_H)) {
+          ThreePhaseConfig& Cfg = getModConfig(ActiveModIdx);
           bool Changed = false;
 
           if (TouchX <= (MOD_SLIDER1_X + MOD_SLIDER_W + 6)) {
             int TrackX = MOD_SLIDER1_X + MOD_TRACK_PAD;
             int NewMod = map(constrain((int)TouchX, TrackX, TrackX + MOD_TRACK_W), TrackX, TrackX + MOD_TRACK_W, 0, 100);
-            if (NewMod != ThreePhConfigs[ActiveModIdx].ModIndex) {
-              ThreePhConfigs[ActiveModIdx].ModIndex = NewMod;
+            if (NewMod != Cfg.ModIndex) {
+              Cfg.ModIndex = NewMod;
               Changed = true;
             }
           } else if (TouchX >= MOD_SLIDER2_X && TouchX <= (MOD_SLIDER2_X + MOD_SLIDER_W)) {
@@ -1849,16 +2004,22 @@ void loop() {
             long RawFreq = map(constrain((int)TouchX, TrackX, TrackX + MOD_TRACK_W), TrackX, TrackX + MOD_TRACK_W, 100, 60000);
             long NewFreq = ((RawFreq + 50) / 100) * 100;
             NewFreq = constrain(NewFreq, 100L, 60000L);
-            if (NewFreq != ThreePhConfigs[ActiveModIdx].SwitchFreqHz) {
-              ThreePhConfigs[ActiveModIdx].SwitchFreqHz = NewFreq;
+            if (NewFreq != Cfg.SwitchFreqHz) {
+              Cfg.SwitchFreqHz = NewFreq;
               Changed = true;
             }
           }
 
           if (Changed) {
             markSettingsDirty();
-            if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1)) {
-              sendControlPacket(ActiveModIdx);
+            if (ActiveModIdx <= 3) {
+              if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1) && (!SystemRunning || !RunningIn1Ph)) {
+                sendControlPacket(ActiveModIdx);
+              }
+            } else {
+              if (Active1PhMode == (SinglePhaseSubMode)(ActiveModIdx - 3) && (!SystemRunning || RunningIn1Ph)) {
+                send1PhControlPacket(ActiveModIdx - 4);
+              }
             }
             drawModSliders(ActiveModIdx);
             drawModWaveform(ActiveModIdx);
@@ -1993,6 +2154,7 @@ void loop() {
               if (!SystemRunning) {
                 if (ForceStart == 1) {
                   SystemRunning = true;
+                  RunningIn1Ph  = false;
                   sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                   drawThreePhaseBottomButtons();
                 } else if (!UartConnected) {
@@ -2005,12 +2167,18 @@ void loop() {
                   showErrorToast("Select a Mode");
                 } else {
                   SystemRunning = true;
+                  RunningIn1Ph  = false;
                   sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                   drawThreePhaseBottomButtons();
                 }
               } else {
                 SystemRunning = false;
-                sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                if (RunningIn1Ph) {
+                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+                } else {
+                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                }
+                RunningIn1Ph = false;
                 drawThreePhaseBottomButtons();
               }
             } else {
@@ -2038,16 +2206,125 @@ void loop() {
                   if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
                       TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
-                    if (Active3PhMode == MOD_3PH_NONE) {
+                    if (Active3PhMode == MOD_3PH_NONE && !RunningIn1Ph) {
                       SystemRunning = false;
                     }
                     markSettingsDirty();
-                    sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                    if (!SystemRunning || !RunningIn1Ph) {
+                      sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                    }
                     drawThreePhaseCards();
                   } else if (TouchX >= (Cards[Index].X + MEAS_CARD_W - 38) && TouchX <= (Cards[Index].X + MEAS_CARD_W - 8) &&
                              TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     // فتح صفحة المود عند الضغط على مساحة السهم الأبيض على اليمين فقط
                     navigateTo(Cards[Index].TargetPage);
+                  }
+                  break;
+                }
+              }
+            }
+          }
+          else if (CurrentMode == MODE_SINGLE_PHASE) {
+            int Col1X = CONTENT_X;
+            int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
+            int Row1Y = CONTENT_Y;
+            int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
+
+            if (TouchX >= Col1X && TouchX <= (Col1X + MEAS_CARD_W) &&
+                TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
+              TftDisplay.fillRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
+              delay(100);
+              navigateTo(PAGE_3PH_SETTING);
+            } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
+                       TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
+              if (!SystemRunning) {
+                if (ForceStart == 1) {
+                  SystemRunning = true;
+                  RunningIn1Ph  = true;
+                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+                  drawThreePhaseBottomButtons();
+                } else if (!UartConnected) {
+                  showErrorToast("UART Disconnected");
+                } else if (RemoteUsbMode) {
+                  showErrorToast("In USB Mode");
+                } else if (RemoteSysError) {
+                  showErrorToast("System Fault");
+                } else if (Active1PhMode == MOD_1PH_NONE) {
+                  showErrorToast("Select 1Ph Mode");
+                } else if (SinglePhMask == 0) {
+                  showErrorToast("Select 1 or 2 Ph");
+                } else {
+                  SystemRunning = true;
+                  RunningIn1Ph  = true;
+                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+                  drawThreePhaseBottomButtons();
+                }
+              } else {
+                SystemRunning = false;
+                if (RunningIn1Ph) {
+                  send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+                } else {
+                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                }
+                RunningIn1Ph = false;
+                drawThreePhaseBottomButtons();
+              }
+            } else if (TouchX >= Col1X && TouchX <= (Col1X + MEAS_CARD_W) &&
+                       TouchY >= Row2Y && TouchY <= (Row2Y + MEAS_CARD_H)) {
+              // كارد Phase (اختيار A / B / C بحد أقصى فازتين، ومقفل أثناء التشغيل)
+              if (SystemRunning) {
+                showErrorToast("Stop System First");
+              } else if (TouchY >= (Row2Y + 36)) {
+                int ColStep = MEAS_CARD_W / 3;
+                int PhIdx = constrain((int)(TouchX - Col1X) / ColStep, 0, 2);
+                bool IsSelected = (SinglePhMask & (1 << PhIdx)) != 0;
+                if (IsSelected) {
+                  SinglePhMask &= ~(1 << PhIdx);
+                  markSettingsDirty();
+                  drawSinglePhaseSelectorCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H);
+                } else {
+                  int Count = ((SinglePhMask & 1) ? 1 : 0) + ((SinglePhMask & 2) ? 1 : 0) + ((SinglePhMask & 4) ? 1 : 0);
+                  if (Count >= 2) {
+                    showErrorToast("Max 2 Phases");
+                  } else {
+                    SinglePhMask |= (1 << PhIdx);
+                    markSettingsDirty();
+                    drawSinglePhaseSelectorCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H);
+                  }
+                }
+              }
+            } else {
+              struct SinglePhCardHit {
+                int X;
+                int Y;
+                SinglePhaseSubMode Mode;
+                PageID TargetPage;
+              };
+
+              SinglePhCardHit Cards1Ph[3] = {
+                { Col1X, Row1Y, MOD_1PH_SPWM,     PAGE_1PH_SPWM     },
+                { Col2X, Row1Y, MOD_1PH_UNIPOLAR, PAGE_1PH_UNIPOLAR },
+                { Col2X, Row2Y, MOD_1PH_SQUARE,   PAGE_1PH_SQUARE   }
+              };
+
+              for (int Index = 0; Index < 3; Index++) {
+                if (TouchX >= Cards1Ph[Index].X && TouchX <= (Cards1Ph[Index].X + MEAS_CARD_W) &&
+                    TouchY >= Cards1Ph[Index].Y && TouchY <= (Cards1Ph[Index].Y + MEAS_CARD_H)) {
+                  if (TouchX >= (Cards1Ph[Index].X + 14) && TouchX <= (Cards1Ph[Index].X + 98) &&
+                      TouchY >= (Cards1Ph[Index].Y + 54) && TouchY <= (Cards1Ph[Index].Y + 80)) {
+                    Active1PhMode = (Active1PhMode == Cards1Ph[Index].Mode) ? MOD_1PH_NONE : Cards1Ph[Index].Mode;
+                    if (Active1PhMode == MOD_1PH_NONE && RunningIn1Ph) {
+                      SystemRunning = false;
+                      RunningIn1Ph  = false;
+                    }
+                    markSettingsDirty();
+                    if (!SystemRunning || RunningIn1Ph) {
+                      send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+                    }
+                    drawSinglePhaseCards();
+                  } else if (TouchX >= (Cards1Ph[Index].X + MEAS_CARD_W - 38) && TouchX <= (Cards1Ph[Index].X + MEAS_CARD_W - 8) &&
+                             TouchY >= (Cards1Ph[Index].Y + 54) && TouchY <= (Cards1Ph[Index].Y + 80)) {
+                    navigateTo(Cards1Ph[Index].TargetPage);
                   }
                   break;
                 }

@@ -68,6 +68,9 @@ enum ModulationMode {
 
 ModulationMode CurrentMode = MODE_SPWM; // وضع التعديل الفعلي (SPWM/SVPWM/SQ180/SQ120)
 int  Active3PhMode  = 0;                // رقم المود من الشاشة (0=NONE, 1=SVM, 2=SPWM, 3=SQ180, 4=SQ120)
+bool IsSinglePhase  = false;            // هل التشغيل حالياً في وضع Single Phase (true / false)
+int  SinglePhMode   = 0;                // مود الـ 1-Phase (0=NONE, 1=SPWM, 2=UNIPOLAR, 3=SQUARE)
+uint8_t SinglePhMask = 0x03;            // قناع الفازات النشطة في 1-Phase (bit0=A, bit1=B, bit2=C)
 bool PhaseActive[3] = { false, false, false }; // حالة تفعيل كل فازة (true=PWM, false=High-Z/LOW)
 
 uint32_t SwitchingFreq = 31250;         // تردد الـ Carrier بالهرتز (100 .. 100000 Hz)
@@ -234,6 +237,9 @@ void printManual() {
 void resetSettingsToDefault() {
   CurrentMode      = MODE_SPWM;
   Active3PhMode    = 0;
+  IsSinglePhase    = false;
+  SinglePhMode     = 0;
+  SinglePhMask     = 0x03;
   SwitchingFreq    = 31250;
   mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
   mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
@@ -458,6 +464,7 @@ void handleUart2Line(const char* Line) {
       if (ActiveControl != CTRL_UART2) {
         switchToUart2Control("UART2 CTRL received -> Switched to TFT Control.");
       }
+      IsSinglePhase = false;
       Active3PhMode = ModeVal;
 
       if (ModVal >= 0 && ModVal <= 100) {
@@ -493,6 +500,47 @@ void handleUart2Line(const char* Line) {
     return;
   }
 
+  if (strncmp(Line, "1PH,", 4) == 0) {
+    int  RunVal  = 0;
+    int  ModeVal = 0;
+    int  MaskVal = 0;
+    int  ModVal  = 0;
+    long FreqVal = 0;
+
+    if (sscanf(Line + 4, "RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
+               &RunVal, &ModeVal, &MaskVal, &ModVal, &FreqVal) == 5) {
+      HasUartRx = true;
+      LastUartRxTime = millis();
+      if (ActiveControl != CTRL_UART2) {
+        switchToUart2Control("UART2 1PH received -> Switched to TFT Control.");
+      }
+
+      IsSinglePhase = true;
+      SinglePhMode  = constrain(ModeVal, 0, 3);
+      SinglePhMask  = (uint8_t)constrain(MaskVal, 0, 7);
+
+      if (ModVal >= 0 && ModVal <= 100) {
+        ModIndex = ModVal / 100.0f;
+      }
+
+      if (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq) {
+        SwitchingFreq = (uint32_t)FreqVal;
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
+      }
+
+      if (RunVal == 1 && SinglePhMode >= 1 && SinglePhMode <= 3 && SinglePhMask != 0) {
+        if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
+      } else {
+        requestStopInverter();
+      }
+
+      Serial2.println("ACK");
+    }
+    return;
+  }
+
   if (strncmp(Line, "SET,", 4) == 0) {
     float NewOutFreq = 50.0f;
     int   NewDir     = 1;
@@ -514,6 +562,47 @@ void handleUart2Line(const char* Line) {
         } else {
           Direction = NewDir;
         }
+      }
+
+      Serial2.println("ACK");
+    }
+    return;
+  }
+
+  if (strncmp(Line, "1PH,", 4) == 0) {
+    int  RunVal  = 0;
+    int  ModeVal = 0;
+    int  MaskVal = 0;
+    int  ModVal  = 0;
+    long FreqVal = 0;
+
+    if (sscanf(Line + 4, "RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
+               &RunVal, &ModeVal, &MaskVal, &ModVal, &FreqVal) == 5) {
+      HasUartRx = true;
+      LastUartRxTime = millis();
+      if (ActiveControl != CTRL_UART2) {
+        switchToUart2Control("UART2 1PH received -> Switched to TFT Control.");
+      }
+
+      IsSinglePhase = true;
+      SinglePhMode  = constrain(ModeVal, 0, 3);
+      SinglePhMask  = (uint8_t)constrain(MaskVal, 0, 7);
+
+      if (ModVal >= 0 && ModVal <= 100) {
+        ModIndex = ModVal / 100.0f;
+      }
+
+      if (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq) {
+        SwitchingFreq = (uint32_t)FreqVal;
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
+      }
+
+      if (RunVal == 1 && SinglePhMode >= 1 && SinglePhMode <= 3 && SinglePhMask != 0) {
+        if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
+      } else {
+        requestStopInverter();
       }
 
       Serial2.println("ACK");
@@ -822,7 +911,60 @@ void loop() {
     float DutyA   = 50.0f, DutyB   = 50.0f, DutyC   = 50.0f; // نسب التشغيل (0.0 .. 100.0 %)
     bool  ActiveA = true,  ActiveB = true,  ActiveC = true;  // تفعيل الفازات
 
-    if (CurrentMode == MODE_SPWM) {
+    if (IsSinglePhase) {
+      float* Duties[3]  = { &DutyA, &DutyB, &DutyC };
+      bool*  Actives[3] = { &ActiveA, &ActiveB, &ActiveC };
+      int Leg1 = -1;
+      int Leg2 = -1;
+
+      for (int Idx = 0; Idx < 3; Idx++) {
+        *Actives[Idx] = false;
+        *Duties[Idx]  = 0.0f;
+        if (SinglePhMask & (1 << Idx)) {
+          if (Leg1 < 0) Leg1 = Idx;
+          else if (Leg2 < 0) Leg2 = Idx;
+        }
+      }
+
+      if (Leg1 >= 0) {
+        float SinVal = sin(PhaseAngle);
+        if (SinglePhMode == 1) {
+          // Single-Phase Bipolar SPWM
+          *Actives[Leg1] = true;
+          *Duties[Leg1]  = 50.0f + (50.0f * EffectiveMod * SinVal);
+          if (Leg2 >= 0) {
+            *Actives[Leg2] = true;
+            *Duties[Leg2]  = 50.0f - (50.0f * EffectiveMod * SinVal);
+          }
+        } else if (SinglePhMode == 2) {
+          // Single-Phase Unipolar SPWM (3 مستويات في حالة H-Bridge)
+          if (Leg2 >= 0) {
+            *Actives[Leg1] = true;
+            *Actives[Leg2] = true;
+            if (SinVal >= 0.0f) {
+              *Duties[Leg1] = 100.0f * EffectiveMod * SinVal;
+              *Duties[Leg2] = 0.0f;
+            } else {
+              *Duties[Leg1] = 0.0f;
+              *Duties[Leg2] = 100.0f * EffectiveMod * (-SinVal);
+            }
+          } else {
+            *Actives[Leg1] = true;
+            *Duties[Leg1]  = 50.0f + (50.0f * EffectiveMod * SinVal);
+          }
+        } else {
+          // Single-Phase Square Wave (180 deg, PWM-chopped)
+          float DutyHigh = 50.0f + (50.0f * EffectiveMod);
+          float DutyLow  = 50.0f - (50.0f * EffectiveMod);
+          *Actives[Leg1] = true;
+          *Duties[Leg1]  = (SinVal >= 0.0f) ? DutyHigh : DutyLow;
+          if (Leg2 >= 0) {
+            *Actives[Leg2] = true;
+            *Duties[Leg2]  = (SinVal >= 0.0f) ? DutyLow : DutyHigh;
+          }
+        }
+      }
+    } else if (CurrentMode == MODE_SPWM) {
       // SPWM عادي
       DutyA = 50.0f + (50.0f * EffectiveMod * sin(AngA));
       DutyB = 50.0f + (50.0f * EffectiveMod * sin(AngB));
