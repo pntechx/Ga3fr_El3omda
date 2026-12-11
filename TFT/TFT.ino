@@ -231,12 +231,23 @@ void navigateTo(PageID NewPage) {
   renderCurrentPage();
 }
 
+void printControlState(int ConfigIdx) {
+  int ModVal   = (ConfigIdx >= 0 && ConfigIdx < 4) ? ThreePhConfigs[ConfigIdx].ModIndex : 0;
+  long FreqVal = (ConfigIdx >= 0 && ConfigIdx < 4) ? ThreePhConfigs[ConfigIdx].SwitchFreqHz : 0;
+  Serial.print("RUN=");
+  Serial.print(SystemRunning ? 1 : 0);
+  Serial.print(",MODE=");
+  Serial.print(Active3PhMode);
+  Serial.print(",MOD=");
+  Serial.print(ModVal);
+  Serial.print(",FREQ=");
+  Serial.println(FreqVal);
+}
+
 void goBack() {
   if (HistoryIndex > 0) {
     HistoryIndex--;
     CurrentPage = PageHistory[HistoryIndex];
-    Serial.print("Navigated BACK to Page ID: ");
-    Serial.println(CurrentPage);
     renderCurrentPage();
   }
 }
@@ -245,8 +256,6 @@ void goForward() {
   if (HistoryIndex < HistoryMaxIndex) {
     HistoryIndex++;
     CurrentPage = PageHistory[HistoryIndex];
-    Serial.print("Navigated FORWARD to Page ID: ");
-    Serial.println(CurrentPage);
     renderCurrentPage();
   }
 }
@@ -895,7 +904,6 @@ void loop() {
           TftDisplay.fillRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_SKY_BLUE);
           delay(120);
 
-          Serial.println("Action: JOIN pressed -> Entering Main Page");
           navigateTo(PAGE_MAIN);
         }
       }
@@ -909,7 +917,6 @@ void loop() {
           // تأثير بصري سريع عند اللمس
           TftDisplay.fillRoundRect(HOME_BTN_X, HOME_BTN_Y, HOME_BTN_W, HOME_BTN_H, 8, THEME_WHITE);
           delay(90);
-          Serial.println("Action: Home Icon pressed -> Returning to Ga3fr Welcome Screen");
           navigateTo(PAGE_WELCOME);
           return;
         }
@@ -953,6 +960,7 @@ void loop() {
           }
 
           if (Changed) {
+            printControlState(ActiveModIdx);
             drawModSliders(ActiveModIdx);
             drawModWaveform(ActiveModIdx);
           }
@@ -967,19 +975,16 @@ void loop() {
 
           if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_MEAS_Y, MeasRadius)) {
             CurrentMode = MODE_MEASUREMENTS;
-            Serial.println("Selected Mode: Measure");
             drawModeCircles();
             drawActiveModeContent();
           }
           else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_3PH_Y, ThreePhRadius)) {
             CurrentMode = MODE_THREE_PHASE;
-            Serial.println("Selected Mode: Three Phase");
             drawModeCircles();
             drawActiveModeContent();
           }
           else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_1PH_Y, SinglePhRadius)) {
             CurrentMode = MODE_SINGLE_PHASE;
-            Serial.println("Selected Mode: Single Phase");
             drawModeCircles();
             drawActiveModeContent();
           }
@@ -988,7 +993,6 @@ void loop() {
                    TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
             TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
             delay(100);
-            Serial.println("Action: Show Scope pressed -> Entering Scope Page");
             navigateTo(PAGE_SCOPE);
           }
           else if (CurrentMode == MODE_THREE_PHASE) {
@@ -1003,8 +1007,7 @@ void loop() {
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
               SystemRunning = !SystemRunning;
-              Serial.print("SystemRunning = ");
-              Serial.println(SystemRunning);
+              printControlState((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
               drawThreePhaseBottomButtons();
             } else {
               int Row1Y = CONTENT_Y;
@@ -1031,8 +1034,7 @@ void loop() {
                   if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
                       TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
-                    Serial.print("Active3PhMode = ");
-                    Serial.println(Active3PhMode);
+                    printControlState((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                     drawThreePhaseCards();
                   } else if (TouchX >= (Cards[Index].X + MEAS_CARD_W - 38) && TouchX <= (Cards[Index].X + MEAS_CARD_W - 8) &&
                              TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
