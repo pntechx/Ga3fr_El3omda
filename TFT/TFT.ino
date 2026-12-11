@@ -191,7 +191,7 @@ bool VfModeEnabled  = false; // تفعيل ثبات نسبة الجهد للتر
 char RampStateText[16] = "IDLE"; // نص حالة التدريج الحالية من 3Ph
 int  RampPercent       = 0;      // نسبة التدريج الحالية (0 .. 100 %)
 bool ReversingActive   = false;  // هل عملية عكس الدوران شغالة حالياً حتى الـ Steady State
-const char* CurrentNavTitle = "Ga3fr Control"; // عنوان الصفحة الحالية في الـ NavBar
+const char* CurrentNavTitle = "Ga3fr El3omda"; // عنوان الصفحة الحالية في الـ NavBar
 char LastNavBannerKey[40]   = "";              // كاش لمنع إعادة رسم بانر الـ NavBar بدون تغيير
 bool LastBannerWasPill      = false;           // هل آخر حالة مرسومة كانت كبسولة أم عنوان
 uint16_t LastBannerPillBg   = 0;               // لون خلفية آخر كبسولة مرسومة
@@ -1233,7 +1233,7 @@ void drawMainUI() {
   TftDisplay.fillScreen(THEME_BG_DARK);
 
   // 1. رسم الـ Nav Bar العلوي
-  drawNavBar("Ga3fr Control");
+  drawNavBar("Ga3fr El3omda");
 
   // 2. رسم الأزرار الدائرية الثلاثة على أقصى اليسار
   drawModeCircles();
