@@ -113,21 +113,45 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
   /* Responsive Mobile Layout */
   @media (max-width:680px){
     body{padding:0;align-items:stretch}
-    .app{min-height:100dvh;border-radius:0;border-left:none;border-right:none}
-    .body{flex-direction:column;padding:10px;gap:10px}
-    .welcome{flex-direction:column;gap:14px;padding:4px}
-    .w-img{width:100%;max-width:300px}
-    .w-right{width:100%;border-left:none;border-top:2px solid var(--panel);padding-top:14px;gap:12px}
-    .sidebar{width:100%;flex-direction:row;justify-content:space-around;gap:8px}
-    .c-btn{width:68px;height:68px;font-size:11px}
-    .c-btn.active{width:78px;height:78px;font-size:12px}
-    .grid2x2{grid-template-columns:1fr 1fr;gap:8px}
-    .card{padding:8px 10px;min-height:100px}
-    .sliders-row,.set-top,.set-bot,.scope-wrap{flex-direction:column}
-    .seq-card,.scope-right{min-width:0;width:100%}
-    canvas{min-height:185px}
-    .nav-btn,.home-btn,.gear-btn{width:36px;height:34px;font-size:16px}
-    .team-btn{padding:0 8px;font-size:11px;height:32px}
+    .app{min-height:100dvh;height:100dvh;border-radius:0;border-left:none;border-right:none;overflow-y:auto}
+    .navbar{min-height:44px;padding:4px 8px;gap:5px}
+    .body{flex-direction:column;padding:6px 8px;gap:6px}
+    .welcome{flex-direction:column;gap:8px;padding:2px}
+    .w-img{width:100%;max-width:210px}
+    .w-right{width:100%;border-left:none;border-top:2px solid var(--panel);padding:8px 4px 2px;gap:8px}
+    .w-title{width:115px}
+    .btn-gold{padding:9px 12px;font-size:15px}
+    .btn-join{padding:10px 12px;font-size:17px}
+    .sidebar{width:100%;flex-direction:row;justify-content:space-around;gap:6px}
+    .c-btn{width:54px;height:54px;font-size:10px}
+    .c-btn.active{width:64px;height:64px;font-size:11px}
+    .content{gap:6px}
+    .grid2x2{grid-template-columns:1fr 1fr;gap:6px}
+    .card{padding:6px 8px;min-height:74px}
+    .card-hdr{font-size:13px;padding-bottom:3px;margin-bottom:3px}
+    .meas-val{font-size:20px;margin:2px 0}
+    .card-ctrl{padding:4px 2px}
+    .toggle{width:72px;height:26px;font-size:11px;padding:0 9px}
+    .toggle::after{width:18px;height:18px;top:2.5px}
+    .arrow-btn{width:32px;height:28px;font-size:18px}
+    .bottom-row{min-height:38px;gap:6px}
+    .btn-green,.btn-red{min-height:38px;font-size:13px;padding:6px 8px}
+    .subpage{gap:6px;flex:1}
+    .sliders-row,.set-top,.set-bot,.scope-wrap{flex-direction:column;gap:6px}
+    .plot-box{min-height:140px;padding:6px 8px}
+    .slider-box{padding:6px 10px;gap:4px}
+    .slider-top{font-size:12px}
+    input[type=range]{height:22px}
+    .seq-card,.scope-right{min-width:0;width:100%;gap:6px}
+    .seq-svg{width:84px;height:84px;margin:0 auto}
+    .ramp-pill{padding:3px 6px;margin-top:4px;font-size:11px}
+    .set-bot .btn-green,.set-bot .btn-red{min-height:38px!important}
+    .scope-left{min-height:150px;padding:6px 8px}
+    .scope-info{padding:6px 10px;gap:3px;font-size:12px}
+    .scope-ph{padding:6px;gap:4px}
+    canvas{min-height:115px}
+    .nav-btn,.home-btn,.gear-btn{width:34px;height:32px;font-size:15px}
+    .team-btn{padding:0 8px;font-size:11px;height:30px}
   }
 </style>
 </head>
