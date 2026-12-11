@@ -449,12 +449,13 @@ void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* 
   TftDisplay.setTextColor(THEME_WHITE, ToggleBg);
   TftDisplay.drawString(IsOn ? "ON" : "OFF", IsOn ? (ToggleX + 30) : (ToggleX + ToggleW - 30), ToggleY + (ToggleH / 2) + 1, 2);
 
-  // السهم الأبيض للانتقال لصفحة الإعدادات الخاصة بالمود
-  int ArrowY = CardY + 83;
-  int ArrowStartX = CenterX - 18;
-  int ArrowEndX   = CenterX + 18;
-  TftDisplay.fillRect(ArrowStartX, ArrowY - 2, (ArrowEndX - 10) - ArrowStartX, 4, THEME_WHITE);
-  TftDisplay.fillTriangle(ArrowEndX - 11, ArrowY - 7, ArrowEndX - 11, ArrowY + 7, ArrowEndX, ArrowY, THEME_WHITE);
+  // علامة فتح الصفحة على يمين الجزء السفلي من الكارت (>)
+  int IconX = CardX + CardW - 18;
+  int IconY = CardY + 83;
+  TftDisplay.drawLine(IconX - 5, IconY - 6, IconX + 2, IconY,     THEME_WHITE);
+  TftDisplay.drawLine(IconX - 5, IconY - 5, IconX + 2, IconY + 1, THEME_WHITE);
+  TftDisplay.drawLine(IconX - 5, IconY + 6, IconX + 2, IconY,     THEME_WHITE);
+  TftDisplay.drawLine(IconX - 5, IconY + 5, IconX + 2, IconY - 1, THEME_WHITE);
 }
 
 void drawThreePhaseCards() {
@@ -754,7 +755,6 @@ void loop() {
                 TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
               TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
               delay(100);
-              Serial.println("Action: Open Setting pressed -> Entering 3-Phase Setting Page");
               navigateTo(PAGE_3PH_SETTING);
             } else {
               int Col1X = CONTENT_X;
@@ -767,32 +767,27 @@ void loop() {
                 int Y;
                 ThreePhaseSubMode Mode;
                 PageID TargetPage;
-                const char* Name;
               };
 
               ThreePhCardHit Cards[4] = {
-                { Col1X, Row1Y, MOD_3PH_SVM,   PAGE_3PH_SVM,   "SVM"        },
-                { Col2X, Row1Y, MOD_3PH_SPWM,  PAGE_3PH_SPWM,  "SPWM"       },
-                { Col1X, Row2Y, MOD_3PH_SQ180, PAGE_3PH_SQ180, "Square 180" },
-                { Col2X, Row2Y, MOD_3PH_SQ120, PAGE_3PH_SQ120, "Square 120" }
+                { Col1X, Row1Y, MOD_3PH_SVM,   PAGE_3PH_SVM   },
+                { Col2X, Row1Y, MOD_3PH_SPWM,  PAGE_3PH_SPWM  },
+                { Col1X, Row2Y, MOD_3PH_SQ180, PAGE_3PH_SQ180 },
+                { Col2X, Row2Y, MOD_3PH_SQ120, PAGE_3PH_SQ120 }
               };
 
               for (int Index = 0; Index < 4; Index++) {
                 if (TouchX >= Cards[Index].X && TouchX <= (Cards[Index].X + MEAS_CARD_W) &&
                     TouchY >= Cards[Index].Y && TouchY <= (Cards[Index].Y + MEAS_CARD_H)) {
-                  if (TouchY <= Cards[Index].Y + 68) {
+                  // تغيير المود عند الضغط على التوجل سويتش نفسه فقط
+                  if (TouchX >= (Cards[Index].X + 40) && TouchX <= (Cards[Index].X + 128) &&
+                      TouchY >= (Cards[Index].Y + 40) && TouchY <= (Cards[Index].Y + 68)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
-                    Serial.print("3-Phase Toggle: ");
-                    Serial.print(Cards[Index].Name);
-                    Serial.print(" -> ");
-                    Serial.print((Active3PhMode == Cards[Index].Mode) ? "ON" : "OFF");
-                    Serial.print(" | Active3PhMode = ");
+                    Serial.print("Active3PhMode = ");
                     Serial.println(Active3PhMode);
                     drawThreePhaseCards();
-                  } else {
-                    Serial.print("Action: White Arrow pressed -> Entering ");
-                    Serial.print(Cards[Index].Name);
-                    Serial.println(" Page");
+                  } else if (TouchY > (Cards[Index].Y + 68)) {
+                    // فتح صفحة المود عند الضغط على الجزء السفلي من الكارت فقط
                     navigateTo(Cards[Index].TargetPage);
                   }
                   break;
