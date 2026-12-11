@@ -1,0 +1,593 @@
+#include <SPI.h>
+#include <TFT_eSPI.h>
+#include <XPT2046_Touchscreen.h>
+#include "ga3fr_img.h"    // ملف صورة جعفر العمدة (310x300)
+#include "arabic_title.h" // ملف صورة جملة "تيم جعفر العمدة يرحب بكم" (140x120)
+
+// =========================================================
+// 1. تعريف أطراف التاتش على قناة HSPI (محفوظة)
+// =========================================================
+#define T_CLK_PIN  14
+#define T_DO_PIN   12  // MISO
+#define T_DIN_PIN  13  // MOSI
+#define T_CS_PIN   15
+
+// عتبة الضغط ومعايرة التاتش (محفوظة)
+#define MIN_PRESSURE 800
+#define TS_MINX 300
+#define TS_MAXX 3800
+#define TS_MINY 300
+#define TS_MAXY 3800
+
+// =========================================================
+// 2. أبعاد الشاشة وثيم الألوان الأزرق واللبني المعتمد
+// =========================================================
+#define SCREEN_W 480
+#define SCREEN_H 320
+
+// باليت الألوان (Blue & Cyan Theme)
+#define THEME_BG_DARK    0x08C5  // كحلي داكن جداً للخلفية (#0A192F)
+#define THEME_PANEL_BLUE 0x1149  // أزرق متوسط للكروت واللوحات
+#define THEME_SKY_BLUE   0x3DDF  // لبني ساطع للعناوين والحدود والـ NavBar (#38BDF8)
+#define THEME_CYAN_LIGHT 0x87FF  // لبني فاتح للنصوص الثانوية
+#define THEME_WHITE      0xFFFF  // أبيض ناصع
+#define THEME_BTN_GREEN  0x0668  // أخضر زمردي أنيق لزرار Join (#00C853)
+#define THEME_BTN_BORDER 0x87F0  // إطار أخضر فاتح للزرار
+#define THEME_MUTED_BLUE 0x226D  // لون باهت للأزرار غير النشطة في الـ NavBar
+
+// =========================================================
+// 3. إحداثيات شاشة البداية (محفوظة)
+// =========================================================
+#define TITLE_IMG_X 333
+#define TITLE_IMG_Y 65
+
+#define JOIN_BTN_X  338
+#define JOIN_BTN_Y  240
+#define JOIN_BTN_W  130
+#define JOIN_BTN_H  52
+#define JOIN_BTN_R  18
+
+// =========================================================
+// 4. إحداثيات الـ Nav Bar وأزرار المود الدائرية
+// =========================================================
+#define NAVBAR_H        46
+
+// أزرار التنقل في الـ NavBar
+#define BACK_BTN_X      8
+#define BACK_BTN_Y      6
+#define NAV_BTN_W       38
+#define NAV_BTN_H       34
+
+#define FWD_BTN_X       52
+#define FWD_BTN_Y       6
+
+// زرار الـ Home المكبر على اليمين لسهولة التاتش
+#define HOME_BTN_W      52
+#define HOME_BTN_H      36
+#define HOME_BTN_X      (SCREEN_W - HOME_BTN_W - 6) // 422
+#define HOME_BTN_Y      5
+
+// منطقة استجابة التاتش الموسعة لزرار الـ Home (تغطي الزاوية اليمنى بالكامل)
+#define HOME_HIT_X1     412
+#define HOME_HIT_X2     480
+#define HOME_HIT_Y1     0
+#define HOME_HIT_Y2     56
+
+// منطقة الأزرار الدائرية (تمت إزاحتها لليسار أكثر مع ترك هامش مريح)
+#define CIRCLE_X        56   // مركز الدوائر قريب من اليسار
+#define CIRCLE_R        35   // نصف قطر الدائرة (قطر 70px)
+
+#define BTN_MEAS_Y      96
+#define BTN_3PH_Y       182
+#define BTN_1PH_Y       268
+
+// =========================================================
+// 5. نظام إدارة الصفحات والمود (Navigation & State System)
+// =========================================================
+enum PageID {
+  PAGE_WELCOME = 0,
+  PAGE_MAIN    = 1
+  // أي صفحة جديدة هتتضاف مستقبلاً تتحط هنا في الـ enum
+};
+
+enum SystemMode {
+  MODE_NONE         = 0,
+  MODE_MEASUREMENTS = 1,
+  MODE_THREE_PHASE  = 2,
+  MODE_SINGLE_PHASE = 3
+};
+
+// سجل الصفحات (History Stack) للتنقل للأمام والخلف مثل المتصفح
+#define MAX_HISTORY 20
+PageID PageHistory[MAX_HISTORY];
+int HistoryIndex = -1;
+int HistoryMaxIndex = -1;
+
+PageID CurrentPage = PAGE_WELCOME;
+SystemMode CurrentMode = MODE_NONE;
+
+// =========================================================
+// 6. متغيرات القياسات (للتحديث لاحقاً عبر الـ Communication)
+// =========================================================
+float VanVolt   = 0.0f;
+float VabVolt   = 0.0f;
+float IdcAmpere = 0.0f;
+float VacAmpere = 0.0f;
+
+// =========================================================
+// 7. الكائنات والمتغيرات العامة
+// =========================================================
+SPIClass TouchSpi(HSPI);
+XPT2046_Touchscreen TouchScreen(T_CS_PIN);
+TFT_eSPI TftDisplay = TFT_eSPI();
+
+unsigned long LastTouchTime = 0;
+
+// تعريفات مسبقة للدوال
+void renderCurrentPage();
+void navigateTo(PageID NewPage);
+void goBack();
+void goForward();
+void drawModeArrow(int CircleY);
+void drawMeasureCards();
+void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Title, const char* Unit, float Value);
+void updateMeasureValues();
+void drawPlaceholderPanel(const char* Title);
+void drawActiveModeContent();
+
+// =========================================================
+// 8. دالة قراءة التاتش المضبوطة (محفوظة)
+// =========================================================
+bool getTouchPoint(uint16_t *TouchX, uint16_t *TouchY) {
+  if (!TouchScreen.touched()) return false;
+
+  TS_Point Point = TouchScreen.getPoint();
+
+  if (Point.z < MIN_PRESSURE || Point.x < 50 || Point.x > 4050 || Point.y < 50 || Point.y > 4050) {
+    return false;
+  }
+
+  int MappedX = map(Point.x, TS_MAXX, TS_MINX, 0, SCREEN_W);
+  int MappedY = map(Point.y, TS_MAXY, TS_MINY, 0, SCREEN_H);
+
+  *TouchX = constrain(MappedX, 0, SCREEN_W);
+  *TouchY = constrain(MappedY, 0, SCREEN_H);
+
+  return true;
+}
+
+// =========================================================
+// 9. دوال إدارة التنقل (History Management)
+// =========================================================
+void navigateTo(PageID NewPage) {
+  if (HistoryIndex >= 0 && PageHistory[HistoryIndex] == NewPage) {
+    CurrentPage = NewPage;
+    renderCurrentPage();
+    return;
+  }
+
+  if (HistoryIndex < MAX_HISTORY - 1) {
+    HistoryIndex++;
+    PageHistory[HistoryIndex] = NewPage;
+    HistoryMaxIndex = HistoryIndex;
+  } else {
+    for (int Index = 0; Index < MAX_HISTORY - 1; Index++) {
+      PageHistory[Index] = PageHistory[Index + 1];
+    }
+    PageHistory[MAX_HISTORY - 1] = NewPage;
+    HistoryIndex = MAX_HISTORY - 1;
+    HistoryMaxIndex = MAX_HISTORY - 1;
+  }
+
+  CurrentPage = NewPage;
+  renderCurrentPage();
+}
+
+void goBack() {
+  if (HistoryIndex > 0) {
+    HistoryIndex--;
+    CurrentPage = PageHistory[HistoryIndex];
+    Serial.print("Navigated BACK to Page ID: ");
+    Serial.println(CurrentPage);
+    renderCurrentPage();
+  }
+}
+
+void goForward() {
+  if (HistoryIndex < HistoryMaxIndex) {
+    HistoryIndex++;
+    CurrentPage = PageHistory[HistoryIndex];
+    Serial.print("Navigated FORWARD to Page ID: ");
+    Serial.println(CurrentPage);
+    renderCurrentPage();
+  }
+}
+
+// =========================================================
+// 10. رسم شريط التنقل العلوي (Top Nav Bar)
+// =========================================================
+void drawNavBar(const char* Title) {
+  TftDisplay.setSwapBytes(false); // التأكد من عدم عكس الألوان في دوال الرسم
+
+  // خلفية الـ Nav Bar باللون اللبني الساطع
+  TftDisplay.fillRect(0, 0, SCREEN_W, NAVBAR_H, THEME_SKY_BLUE);
+  TftDisplay.drawFastHLine(0, NAVBAR_H, SCREEN_W, THEME_WHITE);
+
+  // --- 1. زرار Back (<) على أقصى اليسار ---
+  bool CanGoBack = (HistoryIndex > 0);
+  uint16_t BackBg = CanGoBack ? THEME_BG_DARK : THEME_MUTED_BLUE;
+  uint16_t BackFg = CanGoBack ? THEME_WHITE : THEME_SKY_BLUE;
+
+  TftDisplay.fillRoundRect(BACK_BTN_X, BACK_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, BackBg);
+  TftDisplay.drawRoundRect(BACK_BTN_X, BACK_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, THEME_WHITE);
+  int BackCenterX = BACK_BTN_X + (NAV_BTN_W / 2);
+  int BackCenterY = BACK_BTN_Y + (NAV_BTN_H / 2);
+  TftDisplay.drawLine(BackCenterX + 4, BackCenterY - 7, BackCenterX - 4, BackCenterY, BackFg);
+  TftDisplay.drawLine(BackCenterX - 4, BackCenterY, BackCenterX + 4, BackCenterY + 7, BackFg);
+  TftDisplay.drawLine(BackCenterX + 5, BackCenterY - 7, BackCenterX - 3, BackCenterY, BackFg);
+  TftDisplay.drawLine(BackCenterX - 3, BackCenterY, BackCenterX + 5, BackCenterY + 7, BackFg);
+
+  // --- 2. زرار Forward (>) بجانب Back ---
+  bool CanGoFwd = (HistoryIndex < HistoryMaxIndex);
+  uint16_t FwdBg = CanGoFwd ? THEME_BG_DARK : THEME_MUTED_BLUE;
+  uint16_t FwdFg = CanGoFwd ? THEME_WHITE : THEME_SKY_BLUE;
+
+  TftDisplay.fillRoundRect(FWD_BTN_X, FWD_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, FwdBg);
+  TftDisplay.drawRoundRect(FWD_BTN_X, FWD_BTN_Y, NAV_BTN_W, NAV_BTN_H, 8, THEME_WHITE);
+  int FwdCenterX = FWD_BTN_X + (NAV_BTN_W / 2);
+  int FwdCenterY = FWD_BTN_Y + (NAV_BTN_H / 2);
+  TftDisplay.drawLine(FwdCenterX - 4, FwdCenterY - 7, FwdCenterX + 4, FwdCenterY, FwdFg);
+  TftDisplay.drawLine(FwdCenterX + 4, FwdCenterY, FwdCenterX - 4, FwdCenterY + 7, FwdFg);
+  TftDisplay.drawLine(FwdCenterX - 5, FwdCenterY - 7, FwdCenterX + 3, FwdCenterY, FwdFg);
+  TftDisplay.drawLine(FwdCenterX + 3, FwdCenterY, FwdCenterX - 5, FwdCenterY + 7, FwdFg);
+
+  // --- 3. عنوان الصفحة في المنتصف ---
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_BG_DARK, THEME_SKY_BLUE);
+  TftDisplay.drawString(Title, SCREEN_W / 2, NAVBAR_H / 2 + 1, 4);
+
+  // --- 4. أيقونة Home المكبرة والموحدة اللون على اليمين ---
+  TftDisplay.fillRoundRect(HOME_BTN_X, HOME_BTN_Y, HOME_BTN_W, HOME_BTN_H, 8, THEME_BG_DARK);
+  TftDisplay.drawRoundRect(HOME_BTN_X, HOME_BTN_Y, HOME_BTN_W, HOME_BTN_H, 8, THEME_WHITE);
+
+  // رسم أيقونة منزل موحدة بالكامل باللون الأبيض
+  int HomeCenterX = HOME_BTN_X + (HOME_BTN_W / 2);
+  int HomeTopY = HOME_BTN_Y + 7;
+  // سقف المنزل (مثلث أبيض كامل)
+  TftDisplay.fillTriangle(HomeCenterX, HomeTopY, HomeCenterX - 12, HomeTopY + 11, HomeCenterX + 12, HomeTopY + 11, THEME_WHITE);
+  // جسم المنزل (مستطيل أبيض كامل)
+  TftDisplay.fillRect(HomeCenterX - 8, HomeTopY + 11, 17, 11, THEME_WHITE);
+  // باب المنزل بلون الخلفية الداكنة ليعطي شكل الباب بوضوح
+  TftDisplay.fillRect(HomeCenterX - 2, HomeTopY + 15, 5, 7, THEME_BG_DARK);
+}
+
+// =========================================================
+// 11. رسم الأزرار الدائرية الثلاثة في العمود الأيسر
+// =========================================================
+void drawSingleCircleButton(int CenterX, int CenterY, int Radius, const char* Line1, const char* Line2, bool IsSelected) {
+  uint16_t FillCol   = IsSelected ? THEME_SKY_BLUE : THEME_PANEL_BLUE;
+  uint16_t BorderCol = IsSelected ? THEME_WHITE    : THEME_SKY_BLUE;
+  uint16_t TextCol   = IsSelected ? THEME_BG_DARK  : THEME_WHITE;
+
+  TftDisplay.fillCircle(CenterX, CenterY, Radius, FillCol);
+  TftDisplay.drawCircle(CenterX, CenterY, Radius, BorderCol);
+  TftDisplay.drawCircle(CenterX, CenterY, Radius - 1, BorderCol);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(TextCol, FillCol);
+
+  if (strlen(Line2) == 0) {
+    TftDisplay.drawString(Line1, CenterX, CenterY + 1, 2);
+  } else {
+    TftDisplay.drawString(Line1, CenterX, CenterY - 8, 2);
+    TftDisplay.drawString(Line2, CenterX, CenterY + 9, 2);
+  }
+}
+
+void drawModeCircles() {
+  drawSingleCircleButton(CIRCLE_X, BTN_MEAS_Y, CIRCLE_R, "Measure", "",      (CurrentMode == MODE_MEASUREMENTS));
+  drawSingleCircleButton(CIRCLE_X, BTN_3PH_Y,  CIRCLE_R, "Three",   "Phase", (CurrentMode == MODE_THREE_PHASE));
+  drawSingleCircleButton(CIRCLE_X, BTN_1PH_Y,  CIRCLE_R, "Single",  "Phase", (CurrentMode == MODE_SINGLE_PHASE));
+}
+
+// =========================================================
+// 12. رسم السهم الخارج من الزرار النشط ومربعات القياسات
+// =========================================================
+#define ARROW_START_X   (CIRCLE_X + CIRCLE_R + 3) // 94
+#define ARROW_END_X     119
+#define CONTENT_X       124
+#define CONTENT_Y       58
+#define CONTENT_W       346
+#define CONTENT_H       250
+
+void drawModeArrow(int CircleY) {
+  // مسح منطقة الأسهم بالكامل قبل رسم السهم الجديد
+  TftDisplay.fillRect(CIRCLE_X + CIRCLE_R + 1, NAVBAR_H + 1, CONTENT_X - (CIRCLE_X + CIRCLE_R + 1), SCREEN_H - NAVBAR_H - 1, THEME_BG_DARK);
+
+  // جسم السهم الأفقي (بسمك 3 بكسل)
+  TftDisplay.fillRect(ARROW_START_X, CircleY - 1, (ARROW_END_X - 8) - ARROW_START_X, 3, THEME_SKY_BLUE);
+  // رأس السهم (مثلث يشير يميناً نحو المربعات)
+  TftDisplay.fillTriangle(ARROW_END_X - 9, CircleY - 7, ARROW_END_X - 9, CircleY + 7, ARROW_END_X, CircleY, THEME_SKY_BLUE);
+}
+
+void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Title, const char* Unit, float Value) {
+  // إطار وكارت القياس
+  TftDisplay.fillRoundRect(CardX, CardY, CardW, CardH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(CardX, CardY, CardW, CardH, 10, THEME_SKY_BLUE);
+
+  // شريط عنوان الكارت
+  TftDisplay.drawFastHLine(CardX + 10, CardY + 34, CardW - 20, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(ML_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Title, CardX + 14, CardY + 18, 4);
+
+  TftDisplay.setTextDatum(MR_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Unit, CardX + CardW - 14, CardY + 18, 2);
+
+  // عرض قيمة المتغير أسفل الكارت
+  char ValueBuffer[16];
+  dtostrf(Value, 1, 2, ValueBuffer);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(ValueBuffer, CardX + (CardW / 2), CardY + 75, 4);
+}
+
+void drawMeasureCards() {
+  int CardGap = 12;
+  int CardW = (CONTENT_W - CardGap) / 2; // 167
+  int CardH = (CONTENT_H - CardGap) / 2; // 119
+
+  int Col1X = CONTENT_X;
+  int Col2X = CONTENT_X + CardW + CardGap;
+  int Row1Y = CONTENT_Y;
+  int Row2Y = CONTENT_Y + CardH + CardGap;
+
+  drawMeasureCard(Col1X, Row1Y, CardW, CardH, "VAN", "Volt",   VanVolt);
+  drawMeasureCard(Col2X, Row1Y, CardW, CardH, "VAB", "Volt",   VabVolt);
+  drawMeasureCard(Col1X, Row2Y, CardW, CardH, "IDC", "Ampere", IdcAmpere);
+  drawMeasureCard(Col2X, Row2Y, CardW, CardH, "VAC", "Ampere", VacAmpere);
+}
+
+// دالة لتحديث قيم القياسات فقط بدون إعادة رسم الشاشة (للاستخدام مع الـ Communication لاحقاً)
+void updateMeasureValues() {
+  if (CurrentPage != PAGE_MAIN || CurrentMode != MODE_MEASUREMENTS) return;
+
+  int CardGap = 12;
+  int CardW = (CONTENT_W - CardGap) / 2;
+  int CardH = (CONTENT_H - CardGap) / 2;
+
+  int Col1X = CONTENT_X;
+  int Col2X = CONTENT_X + CardW + CardGap;
+  int Row1Y = CONTENT_Y;
+  int Row2Y = CONTENT_Y + CardH + CardGap;
+
+  struct MeasureSlot {
+    int X;
+    int Y;
+    float Val;
+  };
+
+  MeasureSlot Slots[4] = {
+    { Col1X, Row1Y, VanVolt },
+    { Col2X, Row1Y, VabVolt },
+    { Col1X, Row2Y, IdcAmpere },
+    { Col2X, Row2Y, VacAmpere }
+  };
+
+  char ValueBuffer[16];
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+
+  for (int Index = 0; Index < 4; Index++) {
+    TftDisplay.fillRect(Slots[Index].X + 10, Slots[Index].Y + 46, CardW - 20, 56, THEME_PANEL_BLUE);
+    dtostrf(Slots[Index].Val, 1, 2, ValueBuffer);
+    TftDisplay.drawString(ValueBuffer, Slots[Index].X + (CardW / 2), Slots[Index].Y + 75, 4);
+  }
+}
+
+void drawPlaceholderPanel(const char* Title) {
+  TftDisplay.fillRoundRect(CONTENT_X, CONTENT_Y, CONTENT_W, CONTENT_H, 12, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(CONTENT_X, CONTENT_Y, CONTENT_W, CONTENT_H, 12, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Title, CONTENT_X + (CONTENT_W / 2), CONTENT_Y + (CONTENT_H / 2) - 16, 4);
+
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Ready to configure", CONTENT_X + (CONTENT_W / 2), CONTENT_Y + (CONTENT_H / 2) + 20, 2);
+}
+
+void drawActiveModeContent() {
+  // مسح منطقة المحتوى اليمنى فقط لتجنب أي وميض في الـ NavBar
+  TftDisplay.fillRect(CONTENT_X, NAVBAR_H + 1, SCREEN_W - CONTENT_X, SCREEN_H - NAVBAR_H - 1, THEME_BG_DARK);
+
+  switch (CurrentMode) {
+    case MODE_MEASUREMENTS:
+      drawModeArrow(BTN_MEAS_Y);
+      drawMeasureCards();
+      break;
+    case MODE_THREE_PHASE:
+      drawModeArrow(BTN_3PH_Y);
+      drawPlaceholderPanel("Three Phase");
+      break;
+    case MODE_SINGLE_PHASE:
+      drawModeArrow(BTN_1PH_Y);
+      drawPlaceholderPanel("Single Phase");
+      break;
+    case MODE_NONE:
+    default:
+      break;
+  }
+}
+
+// =========================================================
+// 13. شاشة البداية (صورة شمال + جملة عربي يمين + زرار Join)
+// =========================================================
+void showWelcomeScreen() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  TftDisplay.setSwapBytes(true); // مطلوب لعرض الصور المحولة بصيغة RGB565
+
+  int ImgX = 10;
+  int ImgY = 10;
+  int FrameW = 310;
+  int FrameH = 300;
+
+  TftDisplay.drawRoundRect(ImgX - 2, ImgY - 2, FrameW + 4, FrameH + 4, 8, THEME_SKY_BLUE);
+  TftDisplay.pushImage(ImgX, ImgY, Ga3fr_width, Ga3fr_height, Ga3fr);
+
+  TftDisplay.drawFastVLine(326, 15, 290, THEME_PANEL_BLUE);
+
+  TftDisplay.pushImage(TITLE_IMG_X, TITLE_IMG_Y, arabic_title_width, arabic_title_height, arabic_title);
+
+  TftDisplay.setSwapBytes(false); // إعادة الوضع الطبيعي للرسم والنصوص
+  TftDisplay.fillRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_BTN_GREEN);
+  TftDisplay.drawRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_BTN_BORDER);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_BTN_GREEN);
+  TftDisplay.drawString("JOIN", JOIN_BTN_X + (JOIN_BTN_W / 2), JOIN_BTN_Y + (JOIN_BTN_H / 2) + 2, 4);
+}
+
+// =========================================================
+// 14. الصفحة الرئيسية (Nav Bar + 3 أزرار دائرية يسار + محتوى المود يمين)
+// =========================================================
+void drawMainUI() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+
+  // 1. رسم الـ Nav Bar العلوي
+  drawNavBar("Ga3fr Control");
+
+  // 2. رسم الأزرار الدائرية الثلاثة على أقصى اليسار
+  drawModeCircles();
+
+  // 3. رسم السهم ومحتوى المود المختار (إن وجد)
+  drawActiveModeContent();
+}
+
+// =========================================================
+// 15. موجه رسم الصفحات (Page Renderer Router)
+// =========================================================
+void renderCurrentPage() {
+  switch (CurrentPage) {
+    case PAGE_WELCOME:
+      showWelcomeScreen();
+      break;
+    case PAGE_MAIN:
+      drawMainUI();
+      break;
+  }
+}
+
+// =========================================================
+// 16. دالة فحص الضغط داخل دائرة (مع سماحية +4 بكسل لراحة اللمس)
+// =========================================================
+bool isTouchInCircle(uint16_t TouchX, uint16_t TouchY, int CenterX, int CenterY, int Radius) {
+  long DeltaX = (long)TouchX - (long)CenterX;
+  long DeltaY = (long)TouchY - (long)CenterY;
+  long HitRadius = (long)(Radius + 4);
+  return (DeltaX * DeltaX + DeltaY * DeltaY) <= (HitRadius * HitRadius);
+}
+
+// =========================================================
+// 17. التهيئة (Setup)
+// =========================================================
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(T_CS_PIN, OUTPUT);
+  digitalWrite(T_CS_PIN, HIGH);
+
+  TftDisplay.init();
+  TftDisplay.setRotation(1); // 480x320
+
+  TouchSpi.begin(T_CLK_PIN, T_DO_PIN, T_DIN_PIN, T_CS_PIN);
+  TouchScreen.begin(TouchSpi);
+  TouchScreen.setRotation(1);
+
+  // تسجيل شاشة الترحيب كأول صفحة في السجل وعرضها
+  navigateTo(PAGE_WELCOME);
+}
+
+// =========================================================
+// 18. الحلقة الرئيسية (Loop)
+// =========================================================
+void loop() {
+  uint16_t TouchX = 0, TouchY = 0;
+
+  if (getTouchPoint(&TouchX, &TouchY)) {
+    if (millis() - LastTouchTime > 250) {
+      LastTouchTime = millis();
+
+      // ---------------------------------------------------
+      // أ. التعامل مع التاتش في شاشة الترحيب (Ga3fr Home)
+      // ---------------------------------------------------
+      if (CurrentPage == PAGE_WELCOME) {
+        if (TouchX >= JOIN_BTN_X && TouchX <= (JOIN_BTN_X + JOIN_BTN_W) &&
+            TouchY >= JOIN_BTN_Y && TouchY <= (JOIN_BTN_Y + JOIN_BTN_H)) {
+
+          TftDisplay.fillRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_SKY_BLUE);
+          delay(120);
+
+          Serial.println("Action: JOIN pressed -> Entering Main Page");
+          navigateTo(PAGE_MAIN);
+        }
+      }
+      // ---------------------------------------------------
+      // ب. التعامل مع التاتش في الصفحة الرئيسية (وما يليها)
+      // ---------------------------------------------------
+      else {
+        // 1. فحص الضغط على أيقونة Home (بمنطقة لمس موسعة ومريحة)
+        if (TouchX >= HOME_HIT_X1 && TouchX <= HOME_HIT_X2 &&
+            TouchY >= HOME_HIT_Y1 && TouchY <= HOME_HIT_Y2) {
+          // تأثير بصري سريع عند اللمس
+          TftDisplay.fillRoundRect(HOME_BTN_X, HOME_BTN_Y, HOME_BTN_W, HOME_BTN_H, 8, THEME_WHITE);
+          delay(90);
+          Serial.println("Action: Home Icon pressed -> Returning to Ga3fr Welcome Screen");
+          navigateTo(PAGE_WELCOME);
+          return;
+        }
+
+        // 2. فحص الضغط على أزرار Back و Forward في شريط التنقل
+        if (TouchY <= (NAVBAR_H + 6)) {
+          // زرار Back (<)
+          if (TouchX >= (BACK_BTN_X - 4) && TouchX <= (BACK_BTN_X + NAV_BTN_W + 2) &&
+              TouchY >= 0 && TouchY <= (NAVBAR_H + 6)) {
+            goBack();
+            return;
+          }
+          // زرار Forward (>)
+          if (TouchX >= (FWD_BTN_X - 2) && TouchX <= (FWD_BTN_X + NAV_BTN_W + 4) &&
+              TouchY >= 0 && TouchY <= (NAVBAR_H + 6)) {
+            goForward();
+            return;
+          }
+        }
+
+        // 3. فحص الضغط داخل الصفحة الرئيسية
+        if (CurrentPage == PAGE_MAIN) {
+          if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_MEAS_Y, CIRCLE_R)) {
+            CurrentMode = MODE_MEASUREMENTS;
+            Serial.println("Selected Mode: Measure");
+            drawModeCircles();
+            drawActiveModeContent();
+          }
+          else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_3PH_Y, CIRCLE_R)) {
+            CurrentMode = MODE_THREE_PHASE;
+            Serial.println("Selected Mode: Three Phase");
+            drawModeCircles();
+            drawActiveModeContent();
+          }
+          else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_1PH_Y, CIRCLE_R)) {
+            CurrentMode = MODE_SINGLE_PHASE;
+            Serial.println("Selected Mode: Single Phase");
+            drawModeCircles();
+            drawActiveModeContent();
+          }
+        }
+      }
+    }
+  }
+}
