@@ -812,21 +812,24 @@ void loop() {
       DutyC = constrain(50.0f + 50.0f * (Vc + VOffset), 0.0f, 100.0f);
 
     } else if (CurrentMode == MODE_SQUARE) {
-      // Square Wave (180-degree conduction)
-      DutyA = (sin(AngA) >= 0.0f) ? 100.0f : 0.0f;
-      DutyB = (sin(AngB) >= 0.0f) ? 100.0f : 0.0f;
-      DutyC = (sin(AngC) >= 0.0f) ? 100.0f : 0.0f;
+      // Square Wave (180-degree conduction, PWM-chopped via EffectiveMod)
+      float DutyHigh = 50.0f + (50.0f * EffectiveMod);
+      float DutyLow  = 50.0f - (50.0f * EffectiveMod);
+      DutyA = (sin(AngA) >= 0.0f) ? DutyHigh : DutyLow;
+      DutyB = (sin(AngB) >= 0.0f) ? DutyHigh : DutyLow;
+      DutyC = (sin(AngC) >= 0.0f) ? DutyHigh : DutyLow;
 
     } else {
-      // Square Wave (120-degree conduction with 60-deg floating intervals)
+      // Square Wave (120-degree conduction with 60-deg floating intervals, PWM-chopped via EffectiveMod)
       float  Angles[3]  = { wrapAngle2Pi(AngA), wrapAngle2Pi(AngB), wrapAngle2Pi(AngC) };
       float* Duties[3]  = { &DutyA, &DutyB, &DutyC };
       bool*  Actives[3] = { &ActiveA, &ActiveB, &ActiveC };
+      float  ActiveDuty = 100.0f * EffectiveMod;
 
       for (int Index = 0; Index < 3; Index++) {
         if (Angles[Index] < (2.0f * PI / 3.0f)) {
           *Actives[Index] = true;
-          *Duties[Index]  = 100.0f;
+          *Duties[Index]  = ActiveDuty;
         } else if (Angles[Index] >= PI && Angles[Index] < (5.0f * PI / 3.0f)) {
           *Actives[Index] = true;
           *Duties[Index]  = 0.0f;

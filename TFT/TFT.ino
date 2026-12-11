@@ -1022,23 +1022,27 @@ void drawModWaveform(int ModeIdx) {
       float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
       NormOut = (ModRatio < 0.02f) ? 0.0f : ((Ref >= Tri) ? 0.90f : -0.90f);
     } else if (ModeIdx == 2) {
-      // Square 180: موجة سداسية الخطوات (±Vdc/3, ±2Vdc/3)
+      // Square 180: موجة سداسية الخطوات (±Vdc/3, ±2Vdc/3) مقطعة بالـ PWM حسب ModRatio و CarrierCycles
       float Deg = (360.0f * Px) / (float)InnerW;
-      if      (Deg < 60.0f)  NormOut =  0.45f;
-      else if (Deg < 120.0f) NormOut =  0.90f;
-      else if (Deg < 180.0f) NormOut =  0.45f;
-      else if (Deg < 240.0f) NormOut = -0.45f;
-      else if (Deg < 300.0f) NormOut = -0.90f;
-      else                   NormOut = -0.45f;
-      NormOut *= ModRatio;
+      float Env = 0.0f;
+      if      (Deg < 60.0f)  Env =  0.45f;
+      else if (Deg < 120.0f) Env =  0.90f;
+      else if (Deg < 180.0f) Env =  0.45f;
+      else if (Deg < 240.0f) Env = -0.45f;
+      else if (Deg < 300.0f) Env = -0.90f;
+      else                   Env = -0.45f;
+      float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+      NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
     } else {
-      // Square 120: توصيل 120 درجة مع فترة صفرية 60 درجة
+      // Square 120: توصيل 120 درجة مع فترة صفرية 60 درجة مقطعة بالـ PWM حسب ModRatio و CarrierCycles
       float Deg = (360.0f * Px) / (float)InnerW;
-      if      (Deg < 120.0f) NormOut =  0.85f;
-      else if (Deg < 180.0f) NormOut =  0.0f;
-      else if (Deg < 300.0f) NormOut = -0.85f;
-      else                   NormOut =  0.0f;
-      NormOut *= ModRatio;
+      float Env = 0.0f;
+      if      (Deg < 120.0f) Env =  0.85f;
+      else if (Deg < 180.0f) Env =  0.0f;
+      else if (Deg < 300.0f) Env = -0.85f;
+      else                   Env =  0.0f;
+      float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+      NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
     }
 
     int CurX = InnerX + Px;
