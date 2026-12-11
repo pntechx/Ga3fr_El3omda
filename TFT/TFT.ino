@@ -52,6 +52,8 @@
 #define THEME_BTN_RED    0xD004  // أحمر واضح لزرار Stop System
 #define THEME_RED_BORDER 0xFBCE  // إطار أحمر فاتح للزرار
 #define THEME_MUTED_BLUE 0x226D  // لون باهت للأزرار غير النشطة في الـ NavBar
+#define THEME_GRAY_BG    0x4228  // رمادي داكن للرسائل العائمة
+#define THEME_GRAY_BD    0xAD55  // إطار رمادي فاتح للرسائل العائمة
 
 // =========================================================
 // 3. إحداثيات شاشة البداية (محفوظة)
@@ -142,6 +144,9 @@ PageID            CurrentPage   = PAGE_WELCOME; // الصفحة المعروضة
 SystemMode        CurrentMode   = MODE_NONE;    // المود الجانبي النشط (NONE / MEAS / 3PH / 1PH)
 ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE; // مود الـ 3-Phase الفعال (0=NONE .. 4=SQ120)
 bool              SystemRunning = false;        // حالة تشغيل السيستم (false = متوقف, true = يعمل)
+int               ForceStart    = 0;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
+bool              ToastActive   = false;        // حالة ظهور رسالة الخطأ العائمة
+unsigned long     ToastExpireMs = 0;            // وقت اختفاء رسالة الخطأ العائمة (ms)
 
 struct ThreePhaseConfig {
   int ModIndex;      // 0 .. 100 (%)
@@ -411,6 +416,38 @@ void drawUartStatusDot() {
   LastDotColor = DotColor;
   TftDisplay.fillCircle(UART_DOT_X, UART_DOT_Y, UART_DOT_R, DotColor);
   TftDisplay.drawCircle(UART_DOT_X, UART_DOT_Y, UART_DOT_R, THEME_WHITE);
+}
+
+void showErrorToast(const char* Msg) {
+  int BoxX = 132;
+  int BoxY = 126;
+  int BoxW = 330;
+  int BoxH = 74;
+
+  // ظل خفيف أسفل الرسالة العائمة
+  TftDisplay.fillRoundRect(BoxX + 3, BoxY + 3, BoxW, BoxH, 12, THEME_BG_DARK);
+  TftDisplay.fillRoundRect(BoxX, BoxY, BoxW, BoxH, 12, THEME_GRAY_BG);
+  TftDisplay.drawRoundRect(BoxX, BoxY, BoxW, BoxH, 12, THEME_GRAY_BD);
+
+  // أيقونة Error (دائرة حمراء بعلامة !)
+  int IconX = BoxX + 30;
+  int IconY = BoxY + (BoxH / 2);
+  TftDisplay.fillCircle(IconX, IconY, 17, THEME_BTN_RED);
+  TftDisplay.drawCircle(IconX, IconY, 17, THEME_RED_BORDER);
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_BTN_RED);
+  TftDisplay.drawString("!", IconX, IconY + 1, 4);
+
+  // عنوان ونص الخطأ
+  TftDisplay.setTextDatum(TL_DATUM);
+  TftDisplay.setTextColor(THEME_RED_BORDER, THEME_GRAY_BG);
+  TftDisplay.drawString("ERROR", BoxX + 58, BoxY + 12, 2);
+
+  TftDisplay.setTextColor(THEME_WHITE, THEME_GRAY_BG);
+  TftDisplay.drawString(Msg, BoxX + 58, BoxY + 36, 4);
+
+  ToastActive   = true;
+  ToastExpireMs = millis() + 2000UL;
 }
 
 void forceSystemStopOnDisconnect() {
@@ -1447,6 +1484,7 @@ void draw3PhAdvSettingPage() {
 }
 
 void renderCurrentPage() {
+  ToastActive = false;
   switch (CurrentPage) {
     case PAGE_WELCOME:
       showWelcomeScreen();
@@ -1512,6 +1550,15 @@ void loop() {
   processUartRx();
   updateUartLinkStatus();
   processPendingEepromSave();
+
+  if (ToastActive && millis() >= ToastExpireMs) {
+    ToastActive = false;
+    if (CurrentPage == PAGE_MAIN) {
+      drawActiveModeContent();
+    } else {
+      renderCurrentPage();
+    }
+  }
 
   uint16_t TouchX = 0, TouchY = 0;
 
@@ -1729,9 +1776,21 @@ void loop() {
               delay(100);
               navigateTo(PAGE_3PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
-                       TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
+                       TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
               if (!SystemRunning) {
-                if (UartConnected && !RemoteUsbMode && Active3PhMode != MOD_3PH_NONE) {
+                if (ForceStart == 1) {
+                  SystemRunning = true;
+                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                  drawThreePhaseBottomButtons();
+                } else if (!UartConnected) {
+                  showErrorToast("UART Disconnected");
+                } else if (RemoteUsbMode) {
+                  showErrorToast("In USB Mode");
+                } else if (RemoteSysError) {
+                  showErrorToast("System Fault");
+                } else if (Active3PhMode == MOD_3PH_NONE) {
+                  showErrorToast("Select a Mode");
+                } else {
                   SystemRunning = true;
                   sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                   drawThreePhaseBottomButtons();
