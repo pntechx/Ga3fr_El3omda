@@ -20,6 +20,19 @@
 #define TS_MAXY 3680
 
 // =========================================================
+// 1B. إعدادات اتصال UART مع ESP التحكم (RX2=16, TX2=17)
+// =========================================================
+#define UART2_RX_PIN         16
+#define UART2_TX_PIN         17
+#define UART2_BAUD           115200
+#define UART_PING_INTERVAL_MS 1000
+#define UART_TIMEOUT_MS      2500
+
+#define UART_DOT_X           398
+#define UART_DOT_Y           23
+#define UART_DOT_R           8
+
+// =========================================================
 // 2. أبعاد الشاشة وثيم الألوان الأزرق واللبني المعتمد
 // =========================================================
 #define SCREEN_W 480
@@ -154,8 +167,19 @@ XPT2046_Touchscreen TouchScreen(T_CS_PIN);
 TFT_eSPI TftDisplay = TFT_eSPI();
 
 unsigned long LastTouchTime = 0;
+unsigned long LastUartPingTime = 0;
+unsigned long LastUartRxTime = 0;
+bool HasUartRx = false;
+bool UartConnected = false;
+
+char UartRxBuf[96];
+uint8_t UartRxLen = 0;
 
 // تعريفات مسبقة للدوال
+void drawUartStatusDot();
+void sendControlPacket(int ConfigIdx);
+void processUartRx();
+void updateUartLinkStatus();
 void renderCurrentPage();
 void navigateTo(PageID NewPage);
 void goBack();
@@ -231,17 +255,77 @@ void navigateTo(PageID NewPage) {
   renderCurrentPage();
 }
 
-void printControlState(int ConfigIdx) {
+void sendControlPacket(int ConfigIdx) {
   int ModVal   = (ConfigIdx >= 0 && ConfigIdx < 4) ? ThreePhConfigs[ConfigIdx].ModIndex : 0;
   long FreqVal = (ConfigIdx >= 0 && ConfigIdx < 4) ? ThreePhConfigs[ConfigIdx].SwitchFreqHz : 0;
-  Serial.print("RUN=");
-  Serial.print(SystemRunning ? 1 : 0);
-  Serial.print(",MODE=");
-  Serial.print(Active3PhMode);
-  Serial.print(",MOD=");
-  Serial.print(ModVal);
-  Serial.print(",FREQ=");
-  Serial.println(FreqVal);
+
+  char Packet[64];
+  snprintf(Packet, sizeof(Packet), "CTRL,RUN=%d,MODE=%d,MOD=%d,FREQ=%ld",
+           SystemRunning ? 1 : 0, (int)Active3PhMode, ModVal, FreqVal);
+
+  Serial2.println(Packet);
+  Serial.println(Packet);
+}
+
+void drawUartStatusDot() {
+  if (CurrentPage == PAGE_WELCOME) return;
+  uint16_t DotColor = UartConnected ? THEME_BTN_GREEN : THEME_BTN_RED;
+  TftDisplay.fillCircle(UART_DOT_X, UART_DOT_Y, UART_DOT_R, DotColor);
+  TftDisplay.drawCircle(UART_DOT_X, UART_DOT_Y, UART_DOT_R, THEME_WHITE);
+}
+
+void handleUartLine(const char* Line) {
+  if (strncmp(Line, "PONG", 4) == 0 || strncmp(Line, "ACK", 3) == 0) {
+    HasUartRx = true;
+    LastUartRxTime = millis();
+    return;
+  }
+
+  if (strncmp(Line, "MEAS,", 5) == 0) {
+    float Van = 0, Vab = 0, Idc = 0, Vac = 0;
+    if (sscanf(Line + 5, "%f,%f,%f,%f", &Van, &Vab, &Idc, &Vac) == 4) {
+      HasUartRx = true;
+      LastUartRxTime = millis();
+      VanVolt   = Van;
+      VabVolt   = Vab;
+      IdcAmpere = Idc;
+      VacAmpere = Vac;
+      updateMeasureValues();
+    }
+  }
+}
+
+void processUartRx() {
+  while (Serial2.available() > 0) {
+    char Ch = (char)Serial2.read();
+    if (Ch == '\r') continue;
+
+    if (Ch == '\n') {
+      if (UartRxLen > 0) {
+        UartRxBuf[UartRxLen] = '\0';
+        handleUartLine(UartRxBuf);
+        UartRxLen = 0;
+      }
+    } else if (UartRxLen < sizeof(UartRxBuf) - 1) {
+      UartRxBuf[UartRxLen++] = Ch;
+    } else {
+      UartRxLen = 0;
+    }
+  }
+}
+
+void updateUartLinkStatus() {
+  unsigned long Now = millis();
+  if (Now - LastUartPingTime >= UART_PING_INTERVAL_MS) {
+    LastUartPingTime = Now;
+    Serial2.println("PING");
+
+    bool NowConnected = HasUartRx && ((Now - LastUartRxTime) <= UART_TIMEOUT_MS);
+    if (NowConnected != UartConnected) {
+      UartConnected = NowConnected;
+      drawUartStatusDot();
+    }
+  }
 }
 
 void goBack() {
@@ -316,6 +400,9 @@ void drawNavBar(const char* Title) {
   TftDisplay.fillRect(HomeCenterX - 8, HomeTopY + 11, 17, 11, THEME_WHITE);
   // باب المنزل بلون الخلفية الداكنة ليعطي شكل الباب بوضوح
   TftDisplay.fillRect(HomeCenterX - 2, HomeTopY + 15, 5, 7, THEME_BG_DARK);
+
+  // نقطة حالة اتصال الـ UART (أخضر متصل / أحمر غير متصل)
+  drawUartStatusDot();
 }
 
 // =========================================================
@@ -866,6 +953,8 @@ bool isTouchInCircle(uint16_t TouchX, uint16_t TouchY, int CenterX, int CenterY,
 // =========================================================
 void setup() {
   Serial.begin(115200);
+  Serial2.begin(UART2_BAUD, SERIAL_8N1, UART2_RX_PIN, UART2_TX_PIN);
+  LastUartPingTime = millis();
 
   pinMode(T_CS_PIN, OUTPUT);
   digitalWrite(T_CS_PIN, HIGH);
@@ -885,6 +974,9 @@ void setup() {
 // 18. الحلقة الرئيسية (Loop)
 // =========================================================
 void loop() {
+  processUartRx();
+  updateUartLinkStatus();
+
   uint16_t TouchX = 0, TouchY = 0;
 
   if (getTouchPoint(&TouchX, &TouchY)) {
@@ -960,7 +1052,7 @@ void loop() {
           }
 
           if (Changed) {
-            printControlState(ActiveModIdx);
+            sendControlPacket(ActiveModIdx);
             drawModSliders(ActiveModIdx);
             drawModWaveform(ActiveModIdx);
           }
@@ -1007,7 +1099,7 @@ void loop() {
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
               SystemRunning = !SystemRunning;
-              printControlState((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+              sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
               drawThreePhaseBottomButtons();
             } else {
               int Row1Y = CONTENT_Y;
@@ -1034,7 +1126,7 @@ void loop() {
                   if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
                       TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
-                    printControlState((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                    sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                     drawThreePhaseCards();
                   } else if (TouchX >= (Cards[Index].X + MEAS_CARD_W - 38) && TouchX <= (Cards[Index].X + MEAS_CARD_W - 8) &&
                              TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
