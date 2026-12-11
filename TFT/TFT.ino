@@ -16,8 +16,8 @@
 #define MIN_PRESSURE 800
 #define TS_MINX 300
 #define TS_MAXX 3800
-#define TS_MINY 300
-#define TS_MAXY 3800
+#define TS_MINY 200
+#define TS_MAXY 3680
 
 // =========================================================
 // 2. أبعاد الشاشة وثيم الألوان الأزرق واللبني المعتمد
