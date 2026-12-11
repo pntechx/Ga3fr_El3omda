@@ -2,10 +2,14 @@
 #include <Preferences.h>
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <WebSocketsServer.h>
 #include "ga3fr_img.h"    // ملف صورة جعفر العمدة (310x300)
 #include "arabic_title.h" // ملف صورة جملة "تيم جعفر العمدة يرحب بكم" (140x120)
 #include "mohanad_img.h"  // ملف صورة Mohanad The King (300x216)
 #include "team_img.h"     // ملف صورة التيم (350x196)
+#include "web_ui.h"
 
 // =========================================================
 // 1. تعريف أطراف التاتش على قناة HSPI (محفوظة)
@@ -277,6 +281,11 @@ void drawModSliders(int ModeIdx);
 void drawModDetailPage(PageID Page);
 void updateSettingRampStatus();
 void sendAdvSettingPacket();
+void broadcastWebState();
+void setupWebServer();
+
+WebServer        webServer(80);
+WebSocketsServer webSocket(81);
 
 void loadSettingsFromEeprom() {
   SettingsPrefs.begin("ga3fr_cfg", true);
@@ -454,6 +463,7 @@ void sendControlPacket(int ConfigIdx) {
 
   Serial2.println(Packet);
   Serial.println(Packet);
+  broadcastWebState();
 }
 
 void send1PhControlPacket(int ConfigIdx) {
@@ -466,6 +476,7 @@ void send1PhControlPacket(int ConfigIdx) {
 
   Serial2.println(Packet);
   Serial.println(Packet);
+  broadcastWebState();
 }
 
 void sendSettingPacket() {
@@ -473,6 +484,7 @@ void sendSettingPacket() {
   snprintf(Packet, sizeof(Packet), "SET,OUTFREQ=%d,DIR=%d", OutputFreqHz, PhaseDirection);
   Serial2.println(Packet);
   Serial.println(Packet);
+  broadcastWebState();
 }
 
 void sendAdvSettingPacket() {
@@ -481,6 +493,7 @@ void sendAdvSettingPacket() {
            SoftStartSec, BrakingSec, VfModeEnabled ? 1 : 0);
   Serial2.println(Packet);
   Serial.println(Packet);
+  broadcastWebState();
 }
 
 uint16_t getUartDotColor() {
@@ -644,6 +657,7 @@ void forceSystemStopOnDisconnect() {
       if (CurrentMode == MODE_THREE_PHASE) drawThreePhaseBottomButtons();
       else if (CurrentMode == MODE_SINGLE_PHASE) drawSinglePhaseBottomButtons();
     }
+    broadcastWebState();
   }
 }
 
@@ -669,6 +683,7 @@ void handleUartLine(const char* Line) {
       syncAllSettingsToController();
     }
     updateNavBarStatusBanner();
+    broadcastWebState();
     return;
   }
 
@@ -683,6 +698,7 @@ void handleUartLine(const char* Line) {
     if (!WasUsb) {
       triggerNavNotice("USB MODE", THEME_PANEL_BLUE, 3000UL);
     }
+    broadcastWebState();
     return;
   }
 
@@ -695,6 +711,7 @@ void handleUartLine(const char* Line) {
     if (!WasErr) {
       triggerNavNotice("SYS FAULT!", THEME_BTN_RED, 4000UL);
     }
+    broadcastWebState();
     return;
   }
 
@@ -708,6 +725,7 @@ void handleUartLine(const char* Line) {
       IdcAmpere = Idc;
       VacAmpere = Vac;
       updateMeasureValues();
+      broadcastWebState();
     }
     return;
   }
@@ -730,6 +748,7 @@ void handleUartLine(const char* Line) {
       if (CurrentPage == PAGE_3PH_SETTING || CurrentPage == PAGE_1PH_SETTING) {
         updateSettingRampStatus();
       }
+      broadcastWebState();
     }
   }
 }
@@ -772,6 +791,9 @@ void updateUartLinkStatus() {
       syncAllSettingsToController();
     }
     updateNavBarStatusBanner();
+    if (WasConnected != UartConnected) {
+      broadcastWebState();
+    }
   }
 
   uint16_t TargetColor = getUartDotColor();
@@ -2271,6 +2293,296 @@ bool isTouchInCircle(uint16_t TouchX, uint16_t TouchY, int CenterX, int CenterY,
 }
 
 // =========================================================
+// 16B. خادم الويب والـ WebSocket لمزامنة الشاشة عبر Wi-Fi AP
+// =========================================================
+void buildStateJson(char* Buf, size_t BufLen) {
+  snprintf(Buf, BufLen,
+    "{\"run3\":%s,\"run1\":%s,\"m3\":%d,\"m1\":%d,\"mask1\":%d,"
+    "\"cfg3\":[[%d,%ld],[%d,%ld],[%d,%ld],[%d,%ld]],"
+    "\"cfg1\":[[%d,%ld],[%d,%ld],[%d,%ld]],"
+    "\"fout\":%d,\"dir\":%d,\"sstart\":%d,\"brake\":%d,\"vf\":%s,"
+    "\"van\":%.1f,\"vab\":%.1f,\"idc\":%.1f,\"vac\":%.1f,"
+    "\"uart\":%s,\"usb\":%s,\"err\":%s,\"ramp\":\"%s\",\"pct\":%d,\"rev\":%s,\"force\":%d}",
+    Running3Ph ? "true" : "false",
+    Running1Ph ? "true" : "false",
+    (int)Active3PhMode,
+    (int)Active1PhMode,
+    (int)SinglePhMask,
+    ThreePhConfigs[0].ModIndex, ThreePhConfigs[0].SwitchFreqHz,
+    ThreePhConfigs[1].ModIndex, ThreePhConfigs[1].SwitchFreqHz,
+    ThreePhConfigs[2].ModIndex, ThreePhConfigs[2].SwitchFreqHz,
+    ThreePhConfigs[3].ModIndex, ThreePhConfigs[3].SwitchFreqHz,
+    SinglePhConfigs[0].ModIndex, SinglePhConfigs[0].SwitchFreqHz,
+    SinglePhConfigs[1].ModIndex, SinglePhConfigs[1].SwitchFreqHz,
+    SinglePhConfigs[2].ModIndex, SinglePhConfigs[2].SwitchFreqHz,
+    OutputFreqHz, PhaseDirection, SoftStartSec, BrakingSec,
+    VfModeEnabled ? "true" : "false",
+    VanVolt, VabVolt, IdcAmpere, VacAmpere,
+    UartConnected ? "true" : "false",
+    RemoteUsbMode ? "true" : "false",
+    RemoteSysError ? "true" : "false",
+    RampStateText, RampPercent,
+    ReversingActive ? "true" : "false",
+    ForceStart
+  );
+}
+
+void broadcastWebState() {
+  if (webSocket.connectedClients() == 0) return;
+  char JsonBuf[512];
+  buildStateJson(JsonBuf, sizeof(JsonBuf));
+  webSocket.broadcastTXT(JsonBuf);
+}
+
+void sendBmpImage(const uint16_t* Data, int W, int H) {
+  uint32_t RowBytes = (uint32_t)W * 2;
+  uint32_t ImgSize  = RowBytes * (uint32_t)H;
+  uint32_t FileSize = 66 + ImgSize;
+  int32_t  NegH     = -H; // Top-down BMP
+
+  uint8_t Hdr[66] = {0};
+  Hdr[0] = 'B'; Hdr[1] = 'M';
+  memcpy(Hdr + 2, &FileSize, 4);
+  uint32_t Off = 66;
+  memcpy(Hdr + 10, &Off, 4);
+  uint32_t DibSize = 40;
+  memcpy(Hdr + 14, &DibSize, 4);
+  memcpy(Hdr + 18, &W, 4);
+  memcpy(Hdr + 22, &NegH, 4);
+  uint16_t Planes = 1, Bpp = 16;
+  memcpy(Hdr + 26, &Planes, 2);
+  memcpy(Hdr + 28, &Bpp, 2);
+  uint32_t Comp = 3; // BI_BITFIELDS
+  memcpy(Hdr + 30, &Comp, 4);
+  memcpy(Hdr + 34, &ImgSize, 4);
+  uint32_t MaskR = 0xF800, MaskG = 0x07E0, MaskB = 0x001F;
+  memcpy(Hdr + 54, &MaskR, 4);
+  memcpy(Hdr + 58, &MaskG, 4);
+  memcpy(Hdr + 62, &MaskB, 4);
+
+  webServer.setContentLength(FileSize);
+  webServer.send(200, "image/bmp", "");
+  WiFiClient Client = webServer.client();
+  Client.write(Hdr, 66);
+
+  uint16_t LineBuf[360];
+  for (int y = 0; y < H; y++) {
+    for (int x = 0; x < W; x++) {
+      LineBuf[x] = pgm_read_word(&Data[y * W + x]);
+    }
+    Client.write((const uint8_t*)LineBuf, RowBytes);
+  }
+}
+
+void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
+  if (strcmp(Cmd, "CMD:START3") == 0) {
+    if (Running1Ph) {
+      webSocket.sendTXT(ClientNum, "ERR:Stop 1-Phase First");
+    } else if (Active3PhMode == MOD_3PH_NONE) {
+      webSocket.sendTXT(ClientNum, "ERR:Select a Mode");
+    } else if (ForceStart != 1 && !UartConnected) {
+      webSocket.sendTXT(ClientNum, "ERR:UART Disconnected");
+    } else if (ForceStart != 1 && RemoteUsbMode) {
+      webSocket.sendTXT(ClientNum, "ERR:In USB Mode");
+    } else if (ForceStart != 1 && RemoteSysError) {
+      webSocket.sendTXT(ClientNum, "ERR:System Fault");
+    } else {
+      Running3Ph = true;
+      sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+      if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_THREE_PHASE) drawThreePhaseBottomButtons();
+    }
+    return;
+  }
+
+  if (strcmp(Cmd, "CMD:STOP3") == 0) {
+    Running3Ph = false;
+    sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_THREE_PHASE) drawThreePhaseBottomButtons();
+    return;
+  }
+
+  if (strcmp(Cmd, "CMD:START1") == 0) {
+    if (Running3Ph) {
+      webSocket.sendTXT(ClientNum, "ERR:Stop 3-Phase First");
+    } else if (Active1PhMode == MOD_1PH_NONE) {
+      webSocket.sendTXT(ClientNum, "ERR:Select 1Ph Mode");
+    } else if (SinglePhMask == 0) {
+      webSocket.sendTXT(ClientNum, "ERR:Select 1 or 2 Ph");
+    } else if (ForceStart != 1 && !UartConnected) {
+      webSocket.sendTXT(ClientNum, "ERR:UART Disconnected");
+    } else if (ForceStart != 1 && RemoteUsbMode) {
+      webSocket.sendTXT(ClientNum, "ERR:In USB Mode");
+    } else if (ForceStart != 1 && RemoteSysError) {
+      webSocket.sendTXT(ClientNum, "ERR:System Fault");
+    } else {
+      Running1Ph = true;
+      send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+      if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_SINGLE_PHASE) drawSinglePhaseBottomButtons();
+    }
+    return;
+  }
+
+  if (strcmp(Cmd, "CMD:STOP1") == 0) {
+    Running1Ph = false;
+    send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_SINGLE_PHASE) drawSinglePhaseBottomButtons();
+    return;
+  }
+
+  int Val1 = 0, Val2 = 0;
+  long ValL = 0;
+
+  if (sscanf(Cmd, "CMD:MODE3:%d", &Val1) == 1) {
+    Active3PhMode = (ThreePhaseSubMode)constrain(Val1, 0, 4);
+    if (Active3PhMode == MOD_3PH_NONE) Running3Ph = false;
+    markSettingsDirty();
+    if (!Running1Ph) {
+      sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+    } else {
+      broadcastWebState();
+    }
+    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_THREE_PHASE) drawThreePhaseCards();
+    return;
+  }
+
+  if (sscanf(Cmd, "CMD:MODE1:%d", &Val1) == 1) {
+    Active1PhMode = (SinglePhaseSubMode)constrain(Val1, 0, 3);
+    if (Active1PhMode == MOD_1PH_NONE) Running1Ph = false;
+    markSettingsDirty();
+    if (!Running3Ph) {
+      send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+    } else {
+      broadcastWebState();
+    }
+    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_SINGLE_PHASE) drawSinglePhaseCards();
+    return;
+  }
+
+  if (sscanf(Cmd, "CMD:PH1:%d", &Val1) == 1) {
+    if (Running1Ph) {
+      webSocket.sendTXT(ClientNum, "ERR:Stop System First");
+      return;
+    }
+    int PhIdx = constrain(Val1, 0, 2);
+    bool IsSelected = (SinglePhMask & (1 << PhIdx)) != 0;
+    if (IsSelected) {
+      SinglePhMask &= ~(1 << PhIdx);
+    } else {
+      int Count = ((SinglePhMask & 1) ? 1 : 0) + ((SinglePhMask & 2) ? 1 : 0) + ((SinglePhMask & 4) ? 1 : 0);
+      if (Count >= 2) {
+        webSocket.sendTXT(ClientNum, "ERR:Max 2 Phases");
+        return;
+      }
+      SinglePhMask |= (1 << PhIdx);
+    }
+    markSettingsDirty();
+    if (CurrentPage == PAGE_MAIN && CurrentMode == MODE_SINGLE_PHASE) {
+      drawSinglePhaseSelectorCard(CONTENT_X, CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP, MEAS_CARD_W, MEAS_CARD_H);
+    }
+    broadcastWebState();
+    return;
+  }
+
+  if (sscanf(Cmd, "CMD:CFG:%d:%d:%ld", &Val1, &Val2, &ValL) == 3) {
+    int Idx = constrain(Val1, 0, 6);
+    ThreePhaseConfig& Cfg = getModConfig(Idx);
+    Cfg.ModIndex     = constrain(Val2, 0, 100);
+    Cfg.SwitchFreqHz = constrain(((ValL + 50L) / 100L) * 100L, 100L, 60000L);
+    markSettingsDirty();
+    if (Idx <= 3) {
+      if (Active3PhMode == (ThreePhaseSubMode)(Idx + 1) && !Running1Ph) sendControlPacket(Idx);
+      else broadcastWebState();
+    } else {
+      if (Active1PhMode == (SinglePhaseSubMode)(Idx - 3) && !Running3Ph) send1PhControlPacket(Idx - 4);
+      else broadcastWebState();
+    }
+    if (getModPageIndex(CurrentPage) == Idx) {
+      drawModSliders(Idx);
+      drawModWaveform(Idx);
+    }
+    return;
+  }
+
+  if (sscanf(Cmd, "CMD:OUT:%d:%d", &Val1, &Val2) == 2) {
+    OutputFreqHz   = constrain(Val1, 1, 200);
+    PhaseDirection = (Val2 >= 0) ? 1 : -1;
+    markSettingsDirty();
+    sendSettingPacket();
+    if (CurrentPage == PAGE_3PH_SETTING) {
+      drawSettingSlider();
+      drawPhaseSequenceCard();
+      drawReverseButton();
+      drawSettingWaveform();
+    } else if (CurrentPage == PAGE_1PH_SETTING) {
+      draw1PhSettingSlider();
+      draw1PhSettingWaveform();
+    }
+    return;
+  }
+
+  int Val3 = 0;
+  if (sscanf(Cmd, "CMD:ADV:%d:%d:%d", &Val1, &Val2, &Val3) == 3) {
+    SoftStartSec  = constrain(Val1, 0, 10);
+    BrakingSec    = constrain(Val2, 0, 10);
+    VfModeEnabled = (Val3 != 0);
+    markSettingsDirty();
+    sendAdvSettingPacket();
+    if (CurrentPage == PAGE_3PH_ADV_SET) {
+      drawStepCard(ADV_COL1_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Starting", SoftStartSec);
+      drawStepCard(ADV_COL2_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Braking", BrakingSec);
+      drawVfControlCard();
+    }
+    return;
+  }
+
+  if (strcmp(Cmd, "CMD:RESET") == 0) {
+    resetSettingsToDefault();
+    renderCurrentPage();
+    broadcastWebState();
+  }
+}
+
+void onWebSocketEvent(uint8_t Num, WStype_t Type, uint8_t* Payload, size_t Length) {
+  if (Type == WStype_CONNECTED) {
+    char JsonBuf[512];
+    buildStateJson(JsonBuf, sizeof(JsonBuf));
+    webSocket.sendTXT(Num, JsonBuf);
+  } else if (Type == WStype_TEXT && Length > 0 && Length < 96) {
+    char CmdBuf[96];
+    memcpy(CmdBuf, Payload, Length);
+    CmdBuf[Length] = '\0';
+    handleWebCommand(Num, CmdBuf);
+  }
+}
+
+void setupWebServer() {
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP("Ga3fr_El3omda", "Ga3frEl3omda");
+  Serial.print("AP IP: ");
+  Serial.println(WiFi.softAPIP());
+
+  webServer.on("/", HTTP_GET, []() {
+    webServer.send_P(200, "text/html", WEB_UI_HTML);
+  });
+  webServer.on("/img/ga3fr.bmp", HTTP_GET, []() {
+    sendBmpImage(Ga3fr, Ga3fr_width, Ga3fr_height);
+  });
+  webServer.on("/img/title.bmp", HTTP_GET, []() {
+    sendBmpImage(arabic_title, arabic_title_width, arabic_title_height);
+  });
+  webServer.on("/img/mohanad.bmp", HTTP_GET, []() {
+    sendBmpImage(mohanad_img, mohanad_width, mohanad_height);
+  });
+  webServer.on("/img/team.bmp", HTTP_GET, []() {
+    sendBmpImage(team_img, team_width, team_height);
+  });
+
+  webServer.begin();
+  webSocket.begin();
+  webSocket.onEvent(onWebSocketEvent);
+}
+
+// =========================================================
 // 17. التهيئة (Setup)
 // =========================================================
 void setup() {
@@ -2291,6 +2603,7 @@ void setup() {
 
   // تسجيل شاشة الترحيب كأول صفحة في السجل وعرضها
   navigateTo(PAGE_WELCOME);
+  setupWebServer();
 }
 
 // =========================================================
@@ -2372,9 +2685,12 @@ void updateSimulatedRamp() {
   if (CurrentPage == PAGE_3PH_SETTING || CurrentPage == PAGE_1PH_SETTING) {
     updateSettingRampStatus();
   }
+  broadcastWebState();
 }
 
 void loop() {
+  webServer.handleClient();
+  webSocket.loop();
   processUartRx();
   updateUartLinkStatus();
   processPendingEepromSave();
@@ -2770,6 +3086,7 @@ void loop() {
                   SinglePhMask &= ~(1 << PhIdx);
                   markSettingsDirty();
                   drawSinglePhaseSelectorCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H);
+                  broadcastWebState();
                 } else {
                   int Count = ((SinglePhMask & 1) ? 1 : 0) + ((SinglePhMask & 2) ? 1 : 0) + ((SinglePhMask & 4) ? 1 : 0);
                   if (Count >= 2) {
@@ -2778,6 +3095,7 @@ void loop() {
                     SinglePhMask |= (1 << PhIdx);
                     markSettingsDirty();
                     drawSinglePhaseSelectorCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H);
+                    broadcastWebState();
                   }
                 }
               }
