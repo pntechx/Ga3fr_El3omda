@@ -130,7 +130,6 @@ void renderCurrentPage();
 void navigateTo(PageID NewPage);
 void goBack();
 void goForward();
-void drawModeArrow(int CircleY);
 void drawMathSymbol(int CenterX, int CenterY, const char* MainChar, const char* SubText, uint16_t TextColor, uint16_t BgColor);
 void drawMeasureCards();
 void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* MainChar, const char* SubText, const char* Unit, float Value);
@@ -276,8 +275,6 @@ void drawNavBar(const char* Title) {
 // =========================================================
 // 11. أبعاد منطقة المحتوى والأزرار الدائرية الثلاثة
 // =========================================================
-#define ARROW_START_X     (CIRCLE_X + CIRCLE_R_ACTIVE + 3) // 96
-#define ARROW_END_X       119
 #define CONTENT_X         124
 #define CONTENT_Y         54
 #define CONTENT_W         346
@@ -308,11 +305,23 @@ void drawSingleCircleButton(int CenterX, int CenterY, int Radius, const char* Li
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(TextCol, FillCol);
 
-  if (strlen(Line2) == 0) {
-    TftDisplay.drawString(Line1, CenterX, CenterY + 1, 2);
+  if (IsSelected) {
+    // تكبير الخط مع الدائرة النشطة ليتناسب مع قطرها
+    TftDisplay.setFreeFont(&FreeSansBold9pt7b);
+    if (strlen(Line2) == 0) {
+      TftDisplay.drawString(Line1, CenterX, CenterY);
+    } else {
+      TftDisplay.drawString(Line1, CenterX, CenterY - 10);
+      TftDisplay.drawString(Line2, CenterX, CenterY + 10);
+    }
+    TftDisplay.setFreeFont(NULL);
   } else {
-    TftDisplay.drawString(Line1, CenterX, CenterY - 8, 2);
-    TftDisplay.drawString(Line2, CenterX, CenterY + 9, 2);
+    if (strlen(Line2) == 0) {
+      TftDisplay.drawString(Line1, CenterX, CenterY + 1, 2);
+    } else {
+      TftDisplay.drawString(Line1, CenterX, CenterY - 8, 2);
+      TftDisplay.drawString(Line2, CenterX, CenterY + 9, 2);
+    }
   }
 }
 
@@ -326,17 +335,8 @@ void drawModeCircles() {
 }
 
 // =========================================================
-// 12. رسم السهم الخارج من الزرار النشط ومربعات القياسات
+// 12. مربعات القياسات
 // =========================================================
-void drawModeArrow(int CircleY) {
-  // مسح منطقة الأسهم بالكامل قبل رسم السهم الجديد
-  TftDisplay.fillRect(CIRCLE_X + CIRCLE_R_ACTIVE + 1, NAVBAR_H + 1, CONTENT_X - (CIRCLE_X + CIRCLE_R_ACTIVE + 1), SCREEN_H - NAVBAR_H - 1, THEME_BG_DARK);
-
-  // جسم السهم الأفقي (بسمك 3 بكسل)
-  TftDisplay.fillRect(ARROW_START_X, CircleY - 1, (ARROW_END_X - 8) - ARROW_START_X, 3, THEME_SKY_BLUE);
-  // رأس السهم (مثلث يشير يميناً نحو المربعات)
-  TftDisplay.fillTriangle(ARROW_END_X - 9, CircleY - 7, ARROW_END_X - 9, CircleY + 7, ARROW_END_X, CircleY, THEME_SKY_BLUE);
-}
 
 // رسم الرمز الرياضي (حرف كبير + Subscript صغير) مسنتراً
 void drawMathSymbol(int CenterX, int CenterY, const char* MainChar, const char* SubText, uint16_t TextColor, uint16_t BgColor) {
@@ -451,15 +451,12 @@ void drawActiveModeContent() {
 
   switch (CurrentMode) {
     case MODE_MEASUREMENTS:
-      drawModeArrow(BTN_MEAS_Y);
       drawMeasureCards();
       break;
     case MODE_THREE_PHASE:
-      drawModeArrow(BTN_3PH_Y);
       drawPlaceholderPanel("Three Phase");
       break;
     case MODE_SINGLE_PHASE:
-      drawModeArrow(BTN_1PH_Y);
       drawPlaceholderPanel("Single Phase");
       break;
     case MODE_NONE:
