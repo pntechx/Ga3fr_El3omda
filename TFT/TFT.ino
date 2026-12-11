@@ -169,6 +169,9 @@ bool VfModeEnabled  = false; // تفعيل ثبات نسبة الجهد للتر
 
 char RampStateText[16] = "IDLE"; // نص حالة التدريج الحالية من 3Ph
 int  RampPercent       = 0;      // نسبة التدريج الحالية (0 .. 100 %)
+bool ReversingActive   = false;  // هل عملية عكس الدوران شغالة حالياً حتى الـ Steady State
+const char* CurrentNavTitle = "Ga3fr Control"; // عنوان الصفحة الحالية في الـ NavBar
+char LastNavBannerKey[40]   = "";              // كاش لمنع إعادة رسم بانر الـ NavBar بدون تغيير
 
 // =========================================================
 // 6. متغيرات القياسات (تُحدَّث دورياً عبر UART2 من ESP التحكم)
@@ -207,6 +210,7 @@ uint8_t UartRxLen = 0;                  // طول السطر الحالي في �
 
 // تعريفات مسبقة للدوال
 void drawUartStatusDot();
+void updateNavBarStatusBanner();
 void sendControlPacket(int ConfigIdx);
 void processUartRx();
 void updateUartLinkStatus();
@@ -450,6 +454,96 @@ void showErrorToast(const char* Msg) {
   ToastExpireMs = millis() + 2000UL;
 }
 
+void updateNavBarStatusBanner() {
+  if (CurrentPage == PAGE_WELCOME) return;
+
+  char Key[40]   = "TITLE";
+  char Label[40] = "";
+  uint16_t PillBg    = THEME_BG_DARK;
+  uint16_t BarColor  = THEME_BTN_GREEN;
+  int      FillPct   = 0;
+  bool     ShowBar   = false;
+  bool     ShowPill  = true;
+
+  if (RemoteSysError) {
+    snprintf(Key, sizeof(Key), "ERR");
+    snprintf(Label, sizeof(Label), "SYS FAULT!");
+    PillBg   = THEME_BTN_RED;
+    BarColor = THEME_RED_BORDER;
+  } else if (!UartConnected) {
+    snprintf(Key, sizeof(Key), "LOST");
+    snprintf(Label, sizeof(Label), "UART LOST");
+    PillBg = THEME_BTN_RED;
+  } else if (RemoteUsbMode) {
+    snprintf(Key, sizeof(Key), "USB");
+    snprintf(Label, sizeof(Label), "USB MODE");
+    PillBg = THEME_PANEL_BLUE;
+  } else if (ReversingActive && (strcmp(RampStateText, "REVERSING") == 0 || strcmp(RampStateText, "STARTING") == 0)) {
+    snprintf(Key, sizeof(Key), "REV:%d:%d", PhaseDirection, RampPercent);
+    snprintf(Label, sizeof(Label), "REV %s %d%%", (PhaseDirection == 1) ? "A-B-C" : "A-C-B", RampPercent);
+    BarColor = THEME_SKY_BLUE;
+    FillPct  = RampPercent;
+    ShowBar  = true;
+  } else if (strcmp(RampStateText, "STARTING") == 0) {
+    float RemSec = ((100 - RampPercent) / 100.0f) * (float)SoftStartSec;
+    snprintf(Key, sizeof(Key), "ST:%d:%.1f", RampPercent, RemSec);
+    snprintf(Label, sizeof(Label), "START %d%% (%.1fs)", RampPercent, RemSec);
+    BarColor = THEME_BTN_GREEN;
+    FillPct  = RampPercent;
+    ShowBar  = true;
+  } else if (strcmp(RampStateText, "BRAKING") == 0) {
+    float RemSec = (RampPercent / 100.0f) * (float)BrakingSec;
+    snprintf(Key, sizeof(Key), "BR:%d:%.1f", RampPercent, RemSec);
+    snprintf(Label, sizeof(Label), "BRAKE %d%% (%.1fs)", RampPercent, RemSec);
+    BarColor = THEME_BTN_RED;
+    FillPct  = RampPercent;
+    ShowBar  = true;
+  } else {
+    ShowPill = false;
+    snprintf(Key, sizeof(Key), "TITLE:%s", CurrentNavTitle);
+  }
+
+  if (strcmp(Key, LastNavBannerKey) == 0) return;
+  strncpy(LastNavBannerKey, Key, sizeof(LastNavBannerKey) - 1);
+  LastNavBannerKey[sizeof(LastNavBannerKey) - 1] = '\0';
+
+  const int AreaX = 122;
+  const int AreaY = 4;
+  const int AreaW = 242;
+  const int AreaH = 38;
+
+  TftDisplay.fillRect(AreaX, AreaY, AreaW, AreaH, THEME_SKY_BLUE);
+
+  if (!ShowPill) {
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_BG_DARK, THEME_SKY_BLUE);
+    TftDisplay.drawString(CurrentNavTitle, SCREEN_W / 2, NAVBAR_H / 2 + 1, 4);
+    return;
+  }
+
+  TftDisplay.fillRoundRect(AreaX, AreaY + 2, AreaW, AreaH - 4, 8, PillBg);
+  TftDisplay.drawRoundRect(AreaX, AreaY + 2, AreaW, AreaH - 4, 8, THEME_WHITE);
+
+  if (ShowBar) {
+    int BarX = AreaX + 10;
+    int BarY = AreaY + AreaH - 11;
+    int BarW = AreaW - 20;
+    int BarH = 5;
+    int FillW = constrain((BarW * FillPct) / 100, 0, BarW);
+    TftDisplay.fillRoundRect(BarX, BarY, BarW, BarH, 2, THEME_MUTED_BLUE);
+    if (FillW > 2) {
+      TftDisplay.fillRoundRect(BarX, BarY, FillW, BarH, 2, BarColor);
+    }
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_WHITE, PillBg);
+    TftDisplay.drawString(Label, AreaX + (AreaW / 2), AreaY + 14, 2);
+  } else {
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_WHITE, PillBg);
+    TftDisplay.drawString(Label, AreaX + (AreaW / 2), AreaY + (AreaH / 2), 2);
+  }
+}
+
 void forceSystemStopOnDisconnect() {
   if (SystemRunning) {
     SystemRunning = false;
@@ -476,6 +570,7 @@ void handleUartLine(const char* Line) {
     if (WasUsb) {
       syncAllSettingsToController();
     }
+    updateNavBarStatusBanner();
     return;
   }
 
@@ -484,7 +579,9 @@ void handleUartLine(const char* Line) {
     LastUartRxTime = millis();
     RemoteUsbMode = true;
     RemoteSysError = false;
+    ReversingActive = false;
     forceSystemStopOnDisconnect();
+    updateNavBarStatusBanner();
     return;
   }
 
@@ -492,6 +589,8 @@ void handleUartLine(const char* Line) {
     HasUartRx = true;
     LastUartRxTime = millis();
     RemoteSysError = true;
+    ReversingActive = false;
+    updateNavBarStatusBanner();
     return;
   }
 
@@ -518,6 +617,12 @@ void handleUartLine(const char* Line) {
       strncpy(RampStateText, StateBuf, sizeof(RampStateText) - 1);
       RampStateText[sizeof(RampStateText) - 1] = '\0';
       RampPercent = constrain(PctVal, 0, 100);
+      if (strcmp(RampStateText, "REVERSING") == 0) {
+        ReversingActive = true;
+      } else if (strcmp(RampStateText, "RUNNING") == 0 || strcmp(RampStateText, "IDLE") == 0) {
+        ReversingActive = false;
+      }
+      updateNavBarStatusBanner();
       if (CurrentPage == PAGE_3PH_SETTING) {
         updateSettingRampStatus();
       }
@@ -553,12 +658,14 @@ void updateUartLinkStatus() {
     bool WasConnected = UartConnected;
     UartConnected = HasUartRx && ((Now - LastUartRxTime) <= UART_TIMEOUT_MS);
     if (WasConnected && !UartConnected) {
+      ReversingActive = false;
       forceSystemStopOnDisconnect();
     }
     if (!WasConnected && UartConnected && !RemoteUsbMode) {
       // مزامنة الإعدادات المحفوظة مع ESP التحكم فور اتصال UART2 (مع بقاء RUN=0)
       syncAllSettingsToController();
     }
+    updateNavBarStatusBanner();
   }
 
   uint16_t TargetColor = getUartDotColor();
@@ -621,10 +728,10 @@ void drawNavBar(const char* Title) {
   TftDisplay.drawLine(FwdCenterX - 5, FwdCenterY - 7, FwdCenterX + 3, FwdCenterY, FwdFg);
   TftDisplay.drawLine(FwdCenterX + 3, FwdCenterY, FwdCenterX - 5, FwdCenterY + 7, FwdFg);
 
-  // --- 3. عنوان الصفحة في المنتصف ---
-  TftDisplay.setTextDatum(MC_DATUM);
-  TftDisplay.setTextColor(THEME_BG_DARK, THEME_SKY_BLUE);
-  TftDisplay.drawString(Title, SCREEN_W / 2, NAVBAR_H / 2 + 1, 4);
+  // --- 3. عنوان الصفحة أو بانر الحالة في المنتصف ---
+  CurrentNavTitle = Title;
+  LastNavBannerKey[0] = '\0';
+  updateNavBarStatusBanner();
 
   // --- 4. أيقونة Home المكبرة والموحدة اللون على اليمين ---
   TftDisplay.fillRoundRect(HOME_BTN_X, HOME_BTN_Y, HOME_BTN_W, HOME_BTN_H, 8, THEME_BG_DARK);
