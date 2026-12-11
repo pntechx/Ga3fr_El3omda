@@ -73,20 +73,22 @@
 #define HOME_HIT_Y1     0
 #define HOME_HIT_Y2     56
 
-// منطقة الأزرار الدائرية (تمت إزاحتها لليسار أكثر مع ترك هامش مريح)
-#define CIRCLE_X        56   // مركز الدوائر قريب من اليسار
-#define CIRCLE_R        35   // نصف قطر الدائرة (قطر 70px)
+// منطقة الأزرار الدائرية (تم ضبط الأبعاد لتكبير الزرار النشط بوضوح دون تداخل)
+#define CIRCLE_X          52   // مركز الدوائر
+#define CIRCLE_R_ACTIVE   41   // نصف قطر الزرار النشط (قطر 82px)
+#define CIRCLE_R_INACTIVE 31   // نصف قطر الأزرار غير النشطة (قطر 62px)
 
-#define BTN_MEAS_Y      96
-#define BTN_3PH_Y       182
-#define BTN_1PH_Y       268
+#define BTN_MEAS_Y        95
+#define BTN_3PH_Y         183
+#define BTN_1PH_Y         271
 
 // =========================================================
 // 5. نظام إدارة الصفحات والمود (Navigation & State System)
 // =========================================================
 enum PageID {
   PAGE_WELCOME = 0,
-  PAGE_MAIN    = 1
+  PAGE_MAIN    = 1,
+  PAGE_SCOPE   = 2
   // أي صفحة جديدة هتتضاف مستقبلاً تتحط هنا في الـ enum
 };
 
@@ -129,11 +131,14 @@ void navigateTo(PageID NewPage);
 void goBack();
 void goForward();
 void drawModeArrow(int CircleY);
+void drawMathSymbol(int CenterX, int CenterY, const char* MainChar, const char* SubText, uint16_t TextColor, uint16_t BgColor);
 void drawMeasureCards();
-void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Title, const char* Unit, float Value);
+void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* MainChar, const char* SubText, const char* Unit, float Value);
+void drawShowScopeButton();
 void updateMeasureValues();
 void drawPlaceholderPanel(const char* Title);
 void drawActiveModeContent();
+void drawScopePage();
 
 // =========================================================
 // 8. دالة قراءة التاتش المضبوطة (محفوظة)
@@ -262,8 +267,28 @@ void drawNavBar(const char* Title) {
 }
 
 // =========================================================
-// 11. رسم الأزرار الدائرية الثلاثة في العمود الأيسر
+// 11. أبعاد منطقة المحتوى والأزرار الدائرية الثلاثة
 // =========================================================
+#define ARROW_START_X     (CIRCLE_X + CIRCLE_R_ACTIVE + 3) // 96
+#define ARROW_END_X       119
+#define CONTENT_X         124
+#define CONTENT_Y         54
+#define CONTENT_W         346
+#define CONTENT_H         258
+
+// أبعاد زرار Show Scope الأخضر أسفل كروت الـ Measure
+#define SCOPE_BTN_X       CONTENT_X
+#define SCOPE_BTN_Y       274
+#define SCOPE_BTN_W       CONTENT_W
+#define SCOPE_BTN_H       38
+#define SCOPE_BTN_R       10
+
+// أبعاد كروت القياسات الأربعة
+#define MEAS_CARD_GAP     10
+#define MEAS_CARD_W       ((CONTENT_W - MEAS_CARD_GAP) / 2)       // 168
+#define MEAS_CARDS_AREA_H (SCOPE_BTN_Y - CONTENT_Y - 10)          // 210
+#define MEAS_CARD_H       ((MEAS_CARDS_AREA_H - MEAS_CARD_GAP) / 2) // 100
+
 void drawSingleCircleButton(int CenterX, int CenterY, int Radius, const char* Line1, const char* Line2, bool IsSelected) {
   uint16_t FillCol   = IsSelected ? THEME_SKY_BLUE : THEME_PANEL_BLUE;
   uint16_t BorderCol = IsSelected ? THEME_WHITE    : THEME_SKY_BLUE;
@@ -285,24 +310,20 @@ void drawSingleCircleButton(int CenterX, int CenterY, int Radius, const char* Li
 }
 
 void drawModeCircles() {
-  drawSingleCircleButton(CIRCLE_X, BTN_MEAS_Y, CIRCLE_R, "Measure", "",      (CurrentMode == MODE_MEASUREMENTS));
-  drawSingleCircleButton(CIRCLE_X, BTN_3PH_Y,  CIRCLE_R, "Three",   "Phase", (CurrentMode == MODE_THREE_PHASE));
-  drawSingleCircleButton(CIRCLE_X, BTN_1PH_Y,  CIRCLE_R, "Single",  "Phase", (CurrentMode == MODE_SINGLE_PHASE));
+  // مسح عمود الدوائر بالكامل حتى لا تبقى آثار للدائرة الكبيرة عند تصغيرها
+  TftDisplay.fillRect(0, NAVBAR_H + 1, CONTENT_X, SCREEN_H - NAVBAR_H - 1, THEME_BG_DARK);
+
+  drawSingleCircleButton(CIRCLE_X, BTN_MEAS_Y, (CurrentMode == MODE_MEASUREMENTS) ? CIRCLE_R_ACTIVE : CIRCLE_R_INACTIVE, "Measure", "",      (CurrentMode == MODE_MEASUREMENTS));
+  drawSingleCircleButton(CIRCLE_X, BTN_3PH_Y,  (CurrentMode == MODE_THREE_PHASE)  ? CIRCLE_R_ACTIVE : CIRCLE_R_INACTIVE, "Three",   "Phase", (CurrentMode == MODE_THREE_PHASE));
+  drawSingleCircleButton(CIRCLE_X, BTN_1PH_Y,  (CurrentMode == MODE_SINGLE_PHASE) ? CIRCLE_R_ACTIVE : CIRCLE_R_INACTIVE, "Single",  "Phase", (CurrentMode == MODE_SINGLE_PHASE));
 }
 
 // =========================================================
 // 12. رسم السهم الخارج من الزرار النشط ومربعات القياسات
 // =========================================================
-#define ARROW_START_X   (CIRCLE_X + CIRCLE_R + 3) // 94
-#define ARROW_END_X     119
-#define CONTENT_X       124
-#define CONTENT_Y       58
-#define CONTENT_W       346
-#define CONTENT_H       250
-
 void drawModeArrow(int CircleY) {
   // مسح منطقة الأسهم بالكامل قبل رسم السهم الجديد
-  TftDisplay.fillRect(CIRCLE_X + CIRCLE_R + 1, NAVBAR_H + 1, CONTENT_X - (CIRCLE_X + CIRCLE_R + 1), SCREEN_H - NAVBAR_H - 1, THEME_BG_DARK);
+  TftDisplay.fillRect(CIRCLE_X + CIRCLE_R_ACTIVE + 1, NAVBAR_H + 1, CONTENT_X - (CIRCLE_X + CIRCLE_R_ACTIVE + 1), SCREEN_H - NAVBAR_H - 1, THEME_BG_DARK);
 
   // جسم السهم الأفقي (بسمك 3 بكسل)
   TftDisplay.fillRect(ARROW_START_X, CircleY - 1, (ARROW_END_X - 8) - ARROW_START_X, 3, THEME_SKY_BLUE);
@@ -310,59 +331,76 @@ void drawModeArrow(int CircleY) {
   TftDisplay.fillTriangle(ARROW_END_X - 9, CircleY - 7, ARROW_END_X - 9, CircleY + 7, ARROW_END_X, CircleY, THEME_SKY_BLUE);
 }
 
-void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Title, const char* Unit, float Value) {
+// رسم الرمز الرياضي (حرف كبير + Subscript صغير) مسنتراً
+void drawMathSymbol(int CenterX, int CenterY, const char* MainChar, const char* SubText, uint16_t TextColor, uint16_t BgColor) {
+  int MainW  = TftDisplay.textWidth(MainChar, 4);
+  int SubW   = TftDisplay.textWidth(SubText, 2);
+  int TotalW = MainW + SubW + 1;
+  int StartX = CenterX - (TotalW / 2);
+
+  TftDisplay.setTextColor(TextColor, BgColor);
+  TftDisplay.setTextDatum(ML_DATUM);
+  TftDisplay.drawString(MainChar, StartX, CenterY, 4);
+  TftDisplay.drawString(SubText, StartX + MainW + 1, CenterY + 6, 2);
+}
+
+void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* MainChar, const char* SubText, const char* Unit, float Value) {
   // إطار وكارت القياس
   TftDisplay.fillRoundRect(CardX, CardY, CardW, CardH, 10, THEME_PANEL_BLUE);
   TftDisplay.drawRoundRect(CardX, CardY, CardW, CardH, 10, THEME_SKY_BLUE);
 
-  // شريط عنوان الكارت
-  TftDisplay.drawFastHLine(CardX + 10, CardY + 34, CardW - 20, THEME_SKY_BLUE);
+  int CenterX = CardX + (CardW / 2);
 
-  TftDisplay.setTextDatum(ML_DATUM);
-  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
-  TftDisplay.drawString(Title, CardX + 14, CardY + 18, 4);
+  // الرمز الرياضي مسنتراً في الهيدر (مثل V و an صغيرة)
+  drawMathSymbol(CenterX, CardY + 17, MainChar, SubText, THEME_SKY_BLUE, THEME_PANEL_BLUE);
 
-  TftDisplay.setTextDatum(MR_DATUM);
-  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
-  TftDisplay.drawString(Unit, CardX + CardW - 14, CardY + 18, 2);
+  // خط فاصل أنيق تحت الهيدر
+  TftDisplay.drawFastHLine(CardX + 12, CardY + 34, CardW - 24, THEME_SKY_BLUE);
 
-  // عرض قيمة المتغير أسفل الكارت
+  // عرض القيمة مسنترة في منتصف الكارت
   char ValueBuffer[16];
   dtostrf(Value, 1, 2, ValueBuffer);
 
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
-  TftDisplay.drawString(ValueBuffer, CardX + (CardW / 2), CardY + 75, 4);
+  TftDisplay.drawString(ValueBuffer, CenterX, CardY + 58, 4);
+
+  // عرض الوحدة أسفل القيمة مسنترة
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Unit, CenterX, CardY + 84, 2);
+}
+
+void drawShowScopeButton() {
+  TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_GREEN);
+  TftDisplay.drawRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_BORDER);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_BTN_GREEN);
+  TftDisplay.drawString("Show Scope", SCOPE_BTN_X + (SCOPE_BTN_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2) + 1, 4);
 }
 
 void drawMeasureCards() {
-  int CardGap = 12;
-  int CardW = (CONTENT_W - CardGap) / 2; // 167
-  int CardH = (CONTENT_H - CardGap) / 2; // 119
-
   int Col1X = CONTENT_X;
-  int Col2X = CONTENT_X + CardW + CardGap;
+  int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
   int Row1Y = CONTENT_Y;
-  int Row2Y = CONTENT_Y + CardH + CardGap;
+  int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
 
-  drawMeasureCard(Col1X, Row1Y, CardW, CardH, "VAN", "Volt",   VanVolt);
-  drawMeasureCard(Col2X, Row1Y, CardW, CardH, "VAB", "Volt",   VabVolt);
-  drawMeasureCard(Col1X, Row2Y, CardW, CardH, "IDC", "Ampere", IdcAmpere);
-  drawMeasureCard(Col2X, Row2Y, CardW, CardH, "VAC", "Ampere", VacAmpere);
+  drawMeasureCard(Col1X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "an", "Volt",   VanVolt);
+  drawMeasureCard(Col2X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ab", "Volt",   VabVolt);
+  drawMeasureCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "dc", "Ampere", IdcAmpere);
+  drawMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ac", "Ampere", VacAmpere);
+
+  drawShowScopeButton();
 }
 
 // دالة لتحديث قيم القياسات فقط بدون إعادة رسم الشاشة (للاستخدام مع الـ Communication لاحقاً)
 void updateMeasureValues() {
   if (CurrentPage != PAGE_MAIN || CurrentMode != MODE_MEASUREMENTS) return;
 
-  int CardGap = 12;
-  int CardW = (CONTENT_W - CardGap) / 2;
-  int CardH = (CONTENT_H - CardGap) / 2;
-
   int Col1X = CONTENT_X;
-  int Col2X = CONTENT_X + CardW + CardGap;
+  int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
   int Row1Y = CONTENT_Y;
-  int Row2Y = CONTENT_Y + CardH + CardGap;
+  int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
 
   struct MeasureSlot {
     int X;
@@ -382,9 +420,9 @@ void updateMeasureValues() {
   TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
 
   for (int Index = 0; Index < 4; Index++) {
-    TftDisplay.fillRect(Slots[Index].X + 10, Slots[Index].Y + 46, CardW - 20, 56, THEME_PANEL_BLUE);
+    TftDisplay.fillRect(Slots[Index].X + 10, Slots[Index].Y + 42, MEAS_CARD_W - 20, 30, THEME_PANEL_BLUE);
     dtostrf(Slots[Index].Val, 1, 2, ValueBuffer);
-    TftDisplay.drawString(ValueBuffer, Slots[Index].X + (CardW / 2), Slots[Index].Y + 75, 4);
+    TftDisplay.drawString(ValueBuffer, Slots[Index].X + (MEAS_CARD_W / 2), Slots[Index].Y + 58, 4);
   }
 }
 
@@ -468,8 +506,28 @@ void drawMainUI() {
 }
 
 // =========================================================
-// 15. موجه رسم الصفحات (Page Renderer Router)
+// 15. صفحة الـ Scope المؤقتة وموجه رسم الصفحات
 // =========================================================
+void drawScopePage() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  drawNavBar("Scope");
+
+  int PanelX = 20;
+  int PanelY = NAVBAR_H + 16;
+  int PanelW = SCREEN_W - 40;
+  int PanelH = SCREEN_H - PanelY - 16;
+
+  TftDisplay.fillRoundRect(PanelX, PanelY, PanelW, PanelH, 12, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(PanelX, PanelY, PanelW, PanelH, 12, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Oscilloscope", SCREEN_W / 2, PanelY + (PanelH / 2) - 16, 4);
+
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Coming Soon", SCREEN_W / 2, PanelY + (PanelH / 2) + 20, 2);
+}
+
 void renderCurrentPage() {
   switch (CurrentPage) {
     case PAGE_WELCOME:
@@ -477,6 +535,9 @@ void renderCurrentPage() {
       break;
     case PAGE_MAIN:
       drawMainUI();
+      break;
+    case PAGE_SCOPE:
+      drawScopePage();
       break;
   }
 }
@@ -568,23 +629,35 @@ void loop() {
 
         // 3. فحص الضغط داخل الصفحة الرئيسية
         if (CurrentPage == PAGE_MAIN) {
-          if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_MEAS_Y, CIRCLE_R)) {
+          int MeasRadius = (CurrentMode == MODE_MEASUREMENTS) ? CIRCLE_R_ACTIVE : CIRCLE_R_INACTIVE;
+          int ThreePhRadius = (CurrentMode == MODE_THREE_PHASE) ? CIRCLE_R_ACTIVE : CIRCLE_R_INACTIVE;
+          int SinglePhRadius = (CurrentMode == MODE_SINGLE_PHASE) ? CIRCLE_R_ACTIVE : CIRCLE_R_INACTIVE;
+
+          if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_MEAS_Y, MeasRadius)) {
             CurrentMode = MODE_MEASUREMENTS;
             Serial.println("Selected Mode: Measure");
             drawModeCircles();
             drawActiveModeContent();
           }
-          else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_3PH_Y, CIRCLE_R)) {
+          else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_3PH_Y, ThreePhRadius)) {
             CurrentMode = MODE_THREE_PHASE;
             Serial.println("Selected Mode: Three Phase");
             drawModeCircles();
             drawActiveModeContent();
           }
-          else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_1PH_Y, CIRCLE_R)) {
+          else if (isTouchInCircle(TouchX, TouchY, CIRCLE_X, BTN_1PH_Y, SinglePhRadius)) {
             CurrentMode = MODE_SINGLE_PHASE;
             Serial.println("Selected Mode: Single Phase");
             drawModeCircles();
             drawActiveModeContent();
+          }
+          else if (CurrentMode == MODE_MEASUREMENTS &&
+                   TouchX >= SCOPE_BTN_X && TouchX <= (SCOPE_BTN_X + SCOPE_BTN_W) &&
+                   TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
+            TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
+            delay(100);
+            Serial.println("Action: Show Scope pressed -> Entering Scope Page");
+            navigateTo(PAGE_SCOPE);
           }
         }
       }
