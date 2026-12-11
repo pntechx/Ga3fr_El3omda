@@ -144,7 +144,7 @@ PageID            CurrentPage   = PAGE_WELCOME; // الصفحة المعروضة
 SystemMode        CurrentMode   = MODE_NONE;    // المود الجانبي النشط (NONE / MEAS / 3PH / 1PH)
 ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE; // مود الـ 3-Phase الفعال (0=NONE .. 4=SQ120)
 bool              SystemRunning = false;        // حالة تشغيل السيستم (false = متوقف, true = يعمل)
-int               ForceStart    = 0;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
+int               ForceStart    = 1;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
 bool              ToastActive   = false;        // حالة ظهور رسالة الخطأ العائمة
 unsigned long     ToastExpireMs = 0;            // وقت اختفاء رسالة الخطأ العائمة (ms)
 
