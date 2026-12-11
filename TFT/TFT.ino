@@ -86,9 +86,14 @@
 // 5. نظام إدارة الصفحات والمود (Navigation & State System)
 // =========================================================
 enum PageID {
-  PAGE_WELCOME = 0,
-  PAGE_MAIN    = 1,
-  PAGE_SCOPE   = 2
+  PAGE_WELCOME     = 0,
+  PAGE_MAIN        = 1,
+  PAGE_SCOPE       = 2,
+  PAGE_3PH_SVM     = 3,
+  PAGE_3PH_SPWM    = 4,
+  PAGE_3PH_SQ180   = 5,
+  PAGE_3PH_SQ120   = 6,
+  PAGE_3PH_SETTING = 7
   // أي صفحة جديدة هتتضاف مستقبلاً تتحط هنا في الـ enum
 };
 
@@ -99,6 +104,14 @@ enum SystemMode {
   MODE_SINGLE_PHASE = 3
 };
 
+enum ThreePhaseSubMode {
+  MOD_3PH_NONE  = 0,
+  MOD_3PH_SVM   = 1,
+  MOD_3PH_SPWM  = 2,
+  MOD_3PH_SQ180 = 3,
+  MOD_3PH_SQ120 = 4
+};
+
 // سجل الصفحات (History Stack) للتنقل للأمام والخلف مثل المتصفح
 #define MAX_HISTORY 20
 PageID PageHistory[MAX_HISTORY];
@@ -107,6 +120,7 @@ int HistoryMaxIndex = -1;
 
 PageID CurrentPage = PAGE_WELCOME;
 SystemMode CurrentMode = MODE_NONE;
+ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE;
 
 // =========================================================
 // 6. متغيرات القياسات (للتحديث لاحقاً عبر الـ Communication)
@@ -133,11 +147,13 @@ void goForward();
 void drawMathSymbol(int CenterX, int CenterY, const char* MainChar, const char* SubText, uint16_t TextColor, uint16_t BgColor);
 void drawMeasureCards();
 void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* MainChar, const char* SubText, const char* Unit, float Value);
-void drawShowScopeButton();
+void drawThreePhaseCards();
+void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* Title, bool IsOn);
+void drawGreenActionButton(const char* Label);
 void updateMeasureValues();
 void drawPlaceholderPanel(const char* Title);
 void drawActiveModeContent();
-void drawScopePage();
+void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const char* SubTitle);
 
 // =========================================================
 // 8. دالة قراءة التاتش المضبوطة (محفوظة)
@@ -377,13 +393,13 @@ void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Mai
   TftDisplay.drawString(Unit, CenterX, CardY + 84, 2);
 }
 
-void drawShowScopeButton() {
+void drawGreenActionButton(const char* Label) {
   TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_GREEN);
   TftDisplay.drawRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_BORDER);
 
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(THEME_WHITE, THEME_BTN_GREEN);
-  TftDisplay.drawString("Show Scope", SCOPE_BTN_X + (SCOPE_BTN_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2) + 1, 4);
+  TftDisplay.drawString(Label, SCOPE_BTN_X + (SCOPE_BTN_W / 2), SCOPE_BTN_Y + (SCOPE_BTN_H / 2) + 1, 4);
 }
 
 void drawMeasureCards() {
@@ -397,7 +413,62 @@ void drawMeasureCards() {
   drawMeasureCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "dc", "Ampere", IdcAmpere);
   drawMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ac", "Ampere", VacAmpere);
 
-  drawShowScopeButton();
+  drawGreenActionButton("Show Scope");
+}
+
+void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* Title, bool IsOn) {
+  TftDisplay.fillRoundRect(CardX, CardY, CardW, CardH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(CardX, CardY, CardW, CardH, 10, IsOn ? THEME_BTN_GREEN : THEME_SKY_BLUE);
+
+  int CenterX = CardX + (CardW / 2);
+
+  // عنوان الكارت في الهيدر
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Title, CenterX, CardY + 17, 4);
+
+  // خط فاصل أنيق تحت الهيدر
+  TftDisplay.drawFastHLine(CardX + 12, CardY + 34, CardW - 24, THEME_SKY_BLUE);
+
+  // زرار التوجل ON/OFF فوق السهم الأبيض
+  int ToggleW = 84;
+  int ToggleH = 24;
+  int ToggleX = CenterX - (ToggleW / 2);
+  int ToggleY = CardY + 42;
+  uint16_t ToggleBg = IsOn ? THEME_BTN_GREEN : THEME_BG_DARK;
+  uint16_t ToggleBorder = IsOn ? THEME_WHITE : THEME_SKY_BLUE;
+
+  TftDisplay.fillRoundRect(ToggleX, ToggleY, ToggleW, ToggleH, 12, ToggleBg);
+  TftDisplay.drawRoundRect(ToggleX, ToggleY, ToggleW, ToggleH, 12, ToggleBorder);
+
+  // دائرة المؤشر (Knob) داخل التوجل
+  int KnobX = IsOn ? (ToggleX + ToggleW - 12) : (ToggleX + 12);
+  TftDisplay.fillCircle(KnobX, ToggleY + (ToggleH / 2), 8, THEME_WHITE);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, ToggleBg);
+  TftDisplay.drawString(IsOn ? "ON" : "OFF", IsOn ? (ToggleX + 30) : (ToggleX + ToggleW - 30), ToggleY + (ToggleH / 2) + 1, 2);
+
+  // السهم الأبيض للانتقال لصفحة الإعدادات الخاصة بالمود
+  int ArrowY = CardY + 83;
+  int ArrowStartX = CenterX - 18;
+  int ArrowEndX   = CenterX + 18;
+  TftDisplay.fillRect(ArrowStartX, ArrowY - 2, (ArrowEndX - 10) - ArrowStartX, 4, THEME_WHITE);
+  TftDisplay.fillTriangle(ArrowEndX - 11, ArrowY - 7, ArrowEndX - 11, ArrowY + 7, ArrowEndX, ArrowY, THEME_WHITE);
+}
+
+void drawThreePhaseCards() {
+  int Col1X = CONTENT_X;
+  int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
+  int Row1Y = CONTENT_Y;
+  int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
+
+  drawThreePhaseCard(Col1X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "SVM",        (Active3PhMode == MOD_3PH_SVM));
+  drawThreePhaseCard(Col2X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "SPWM",       (Active3PhMode == MOD_3PH_SPWM));
+  drawThreePhaseCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "Square 180", (Active3PhMode == MOD_3PH_SQ180));
+  drawThreePhaseCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "Square 120", (Active3PhMode == MOD_3PH_SQ120));
+
+  drawGreenActionButton("Open Setting");
 }
 
 // دالة لتحديث قيم القياسات فقط بدون إعادة رسم الشاشة (للاستخدام مع الـ Communication لاحقاً)
@@ -454,7 +525,7 @@ void drawActiveModeContent() {
       drawMeasureCards();
       break;
     case MODE_THREE_PHASE:
-      drawPlaceholderPanel("Three Phase");
+      drawThreePhaseCards();
       break;
     case MODE_SINGLE_PHASE:
       drawPlaceholderPanel("Single Phase");
@@ -510,11 +581,11 @@ void drawMainUI() {
 }
 
 // =========================================================
-// 15. صفحة الـ Scope المؤقتة وموجه رسم الصفحات
+// 15. الصفحات الفرعية المؤقتة وموجه رسم الصفحات
 // =========================================================
-void drawScopePage() {
+void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const char* SubTitle) {
   TftDisplay.fillScreen(THEME_BG_DARK);
-  drawNavBar("Scope");
+  drawNavBar(NavTitle);
 
   int PanelX = 20;
   int PanelY = NAVBAR_H + 16;
@@ -526,10 +597,10 @@ void drawScopePage() {
 
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
-  TftDisplay.drawString("Oscilloscope", SCREEN_W / 2, PanelY + (PanelH / 2) - 16, 4);
+  TftDisplay.drawString(PanelTitle, SCREEN_W / 2, PanelY + (PanelH / 2) - 16, 4);
 
   TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
-  TftDisplay.drawString("Coming Soon", SCREEN_W / 2, PanelY + (PanelH / 2) + 20, 2);
+  TftDisplay.drawString(SubTitle, SCREEN_W / 2, PanelY + (PanelH / 2) + 20, 2);
 }
 
 void renderCurrentPage() {
@@ -541,7 +612,22 @@ void renderCurrentPage() {
       drawMainUI();
       break;
     case PAGE_SCOPE:
-      drawScopePage();
+      drawPlaceholderPage("Scope", "Oscilloscope", "Coming Soon");
+      break;
+    case PAGE_3PH_SVM:
+      drawPlaceholderPage("SVM", "SVM Settings", "Coming Soon");
+      break;
+    case PAGE_3PH_SPWM:
+      drawPlaceholderPage("SPWM", "SPWM Settings", "Coming Soon");
+      break;
+    case PAGE_3PH_SQ180:
+      drawPlaceholderPage("Square 180", "Square 180 Settings", "Coming Soon");
+      break;
+    case PAGE_3PH_SQ120:
+      drawPlaceholderPage("Square 120", "Square 120 Settings", "Coming Soon");
+      break;
+    case PAGE_3PH_SETTING:
+      drawPlaceholderPage("Setting", "3-Phase Settings", "Coming Soon");
       break;
   }
 }
@@ -662,6 +748,57 @@ void loop() {
             delay(100);
             Serial.println("Action: Show Scope pressed -> Entering Scope Page");
             navigateTo(PAGE_SCOPE);
+          }
+          else if (CurrentMode == MODE_THREE_PHASE) {
+            if (TouchX >= SCOPE_BTN_X && TouchX <= (SCOPE_BTN_X + SCOPE_BTN_W) &&
+                TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
+              TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
+              delay(100);
+              Serial.println("Action: Open Setting pressed -> Entering 3-Phase Setting Page");
+              navigateTo(PAGE_3PH_SETTING);
+            } else {
+              int Col1X = CONTENT_X;
+              int Col2X = CONTENT_X + MEAS_CARD_W + MEAS_CARD_GAP;
+              int Row1Y = CONTENT_Y;
+              int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
+
+              struct ThreePhCardHit {
+                int X;
+                int Y;
+                ThreePhaseSubMode Mode;
+                PageID TargetPage;
+                const char* Name;
+              };
+
+              ThreePhCardHit Cards[4] = {
+                { Col1X, Row1Y, MOD_3PH_SVM,   PAGE_3PH_SVM,   "SVM"        },
+                { Col2X, Row1Y, MOD_3PH_SPWM,  PAGE_3PH_SPWM,  "SPWM"       },
+                { Col1X, Row2Y, MOD_3PH_SQ180, PAGE_3PH_SQ180, "Square 180" },
+                { Col2X, Row2Y, MOD_3PH_SQ120, PAGE_3PH_SQ120, "Square 120" }
+              };
+
+              for (int Index = 0; Index < 4; Index++) {
+                if (TouchX >= Cards[Index].X && TouchX <= (Cards[Index].X + MEAS_CARD_W) &&
+                    TouchY >= Cards[Index].Y && TouchY <= (Cards[Index].Y + MEAS_CARD_H)) {
+                  if (TouchY <= Cards[Index].Y + 68) {
+                    Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
+                    Serial.print("3-Phase Toggle: ");
+                    Serial.print(Cards[Index].Name);
+                    Serial.print(" -> ");
+                    Serial.print((Active3PhMode == Cards[Index].Mode) ? "ON" : "OFF");
+                    Serial.print(" | Active3PhMode = ");
+                    Serial.println(Active3PhMode);
+                    drawThreePhaseCards();
+                  } else {
+                    Serial.print("Action: White Arrow pressed -> Entering ");
+                    Serial.print(Cards[Index].Name);
+                    Serial.println(" Page");
+                    navigateTo(Cards[Index].TargetPage);
+                  }
+                  break;
+                }
+              }
+            }
           }
         }
       }
