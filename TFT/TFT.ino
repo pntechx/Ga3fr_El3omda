@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <ESPmDNS.h>
 #include <WebSocketsServer.h>
 #include "ga3fr_img.h"    // ملف صورة جعفر العمدة (310x300)
 #include "arabic_title.h" // ملف صورة جملة "تيم جعفر العمدة يرحب بكم" (140x120)
@@ -2573,18 +2574,18 @@ void onWebSocketEvent(uint8_t Num, WStype_t Type, uint8_t* Payload, size_t Lengt
 void setupWebServer() {
   WiFi.mode(WIFI_AP);
   WiFi.softAP("Ga3fr_El3omda", "Ga3frEl3omda");
+  delay(100);
+  dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
   dnsServer.start(53, "*", WiFi.softAPIP());
+  MDNS.begin("ga3fr");
   Serial.print("AP IP: ");
   Serial.println(WiFi.softAPIP());
 
-  auto redirectPortal = []() {
-    webServer.sendHeader("Location", "http://192.168.4.1/", true);
-    webServer.send(302, "text/plain", "");
+  auto servePortal = []() {
+    webServer.send_P(200, "text/html", WEB_UI_HTML);
   };
 
-  webServer.on("/", HTTP_GET, []() {
-    webServer.send_P(200, "text/html", WEB_UI_HTML);
-  });
+  webServer.on("/", HTTP_GET, servePortal);
   webServer.on("/state", HTTP_GET, []() {
     char JsonBuf[512];
     buildStateJson(JsonBuf, sizeof(JsonBuf));
@@ -2606,12 +2607,17 @@ void setupWebServer() {
       webServer.send(200, "application/json", JsonBuf);
     }
   });
-  webServer.on("/generate_204", HTTP_GET, redirectPortal);
-  webServer.on("/hotspot-detect.html", HTTP_GET, redirectPortal);
-  webServer.on("/connecttest.txt", HTTP_GET, redirectPortal);
-  webServer.on("/ncsi.txt", HTTP_GET, redirectPortal);
-  webServer.on("/fwlink", HTTP_GET, redirectPortal);
-  webServer.onNotFound(redirectPortal);
+  webServer.on("/generate_204", HTTP_GET, servePortal);
+  webServer.on("/gen_204", HTTP_GET, servePortal);
+  webServer.on("/canonical.html", HTTP_GET, servePortal);
+  webServer.on("/success.txt", HTTP_GET, servePortal);
+  webServer.on("/hotspot-detect.html", HTTP_GET, servePortal);
+  webServer.on("/library/test/success.html", HTTP_GET, servePortal);
+  webServer.on("/connecttest.txt", HTTP_GET, servePortal);
+  webServer.on("/ncsi.txt", HTTP_GET, servePortal);
+  webServer.on("/redirect", HTTP_GET, servePortal);
+  webServer.on("/fwlink", HTTP_GET, servePortal);
+  webServer.onNotFound(servePortal);
   webServer.on("/img/ga3fr.bmp", HTTP_GET, []() {
     sendBmpImage(Ga3fr, Ga3fr_width, Ga3fr_height);
   });
