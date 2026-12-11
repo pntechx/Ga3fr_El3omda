@@ -172,6 +172,9 @@ int  RampPercent       = 0;      // نسبة التدريج الحالية (0 ..
 bool ReversingActive   = false;  // هل عملية عكس الدوران شغالة حالياً حتى الـ Steady State
 const char* CurrentNavTitle = "Ga3fr Control"; // عنوان الصفحة الحالية في الـ NavBar
 char LastNavBannerKey[40]   = "";              // كاش لمنع إعادة رسم بانر الـ NavBar بدون تغيير
+char NavNoticeText[32]      = "";              // نص إشعار الحالة المؤقت في الـ NavBar
+uint16_t NavNoticeBg        = THEME_BTN_RED;   // لون خلفية الإشعار المؤقت
+unsigned long NavNoticeExpireMs = 0;           // وقت انتهاء الإشعار المؤقت (ms)
 
 // =========================================================
 // 6. متغيرات القياسات (تُحدَّث دورياً عبر UART2 من ESP التحكم)
@@ -454,6 +457,14 @@ void showErrorToast(const char* Msg) {
   ToastExpireMs = millis() + 2000UL;
 }
 
+void triggerNavNotice(const char* Text, uint16_t BgColor, unsigned long DurationMs = 3000UL) {
+  strncpy(NavNoticeText, Text, sizeof(NavNoticeText) - 1);
+  NavNoticeText[sizeof(NavNoticeText) - 1] = '\0';
+  NavNoticeBg       = BgColor;
+  NavNoticeExpireMs = millis() + DurationMs;
+  updateNavBarStatusBanner();
+}
+
 void updateNavBarStatusBanner() {
   if (CurrentPage == PAGE_WELCOME) return;
 
@@ -465,20 +476,7 @@ void updateNavBarStatusBanner() {
   bool     ShowBar   = false;
   bool     ShowPill  = true;
 
-  if (RemoteSysError) {
-    snprintf(Key, sizeof(Key), "ERR");
-    snprintf(Label, sizeof(Label), "SYS FAULT!");
-    PillBg   = THEME_BTN_RED;
-    BarColor = THEME_RED_BORDER;
-  } else if (!UartConnected) {
-    snprintf(Key, sizeof(Key), "LOST");
-    snprintf(Label, sizeof(Label), "UART LOST");
-    PillBg = THEME_BTN_RED;
-  } else if (RemoteUsbMode) {
-    snprintf(Key, sizeof(Key), "USB");
-    snprintf(Label, sizeof(Label), "USB MODE");
-    PillBg = THEME_PANEL_BLUE;
-  } else if (ReversingActive && (strcmp(RampStateText, "REVERSING") == 0 || strcmp(RampStateText, "STARTING") == 0)) {
+  if (ReversingActive && (strcmp(RampStateText, "REVERSING") == 0 || strcmp(RampStateText, "STARTING") == 0)) {
     snprintf(Key, sizeof(Key), "REV:%d:%d", PhaseDirection, RampPercent);
     snprintf(Label, sizeof(Label), "REV %s %d%%", (PhaseDirection == 1) ? "A-B-C" : "A-C-B", RampPercent);
     BarColor = THEME_SKY_BLUE;
@@ -498,7 +496,12 @@ void updateNavBarStatusBanner() {
     BarColor = THEME_BTN_RED;
     FillPct  = RampPercent;
     ShowBar  = true;
+  } else if (NavNoticeExpireMs > 0 && millis() < NavNoticeExpireMs) {
+    snprintf(Key, sizeof(Key), "N:%s", NavNoticeText);
+    snprintf(Label, sizeof(Label), "%s", NavNoticeText);
+    PillBg = NavNoticeBg;
   } else {
+    NavNoticeExpireMs = 0;
     ShowPill = false;
     snprintf(Key, sizeof(Key), "TITLE:%s", CurrentNavTitle);
   }
@@ -577,20 +580,26 @@ void handleUartLine(const char* Line) {
   if (strncmp(Line, "STAT,USB", 8) == 0) {
     HasUartRx = true;
     LastUartRxTime = millis();
+    bool WasUsb = RemoteUsbMode;
     RemoteUsbMode = true;
     RemoteSysError = false;
     ReversingActive = false;
     forceSystemStopOnDisconnect();
-    updateNavBarStatusBanner();
+    if (!WasUsb) {
+      triggerNavNotice("USB MODE", THEME_PANEL_BLUE, 3000UL);
+    }
     return;
   }
 
   if (strncmp(Line, "STAT,ERR", 8) == 0) {
     HasUartRx = true;
     LastUartRxTime = millis();
+    bool WasErr = RemoteSysError;
     RemoteSysError = true;
     ReversingActive = false;
-    updateNavBarStatusBanner();
+    if (!WasErr) {
+      triggerNavNotice("SYS FAULT!", THEME_BTN_RED, 4000UL);
+    }
     return;
   }
 
@@ -660,9 +669,11 @@ void updateUartLinkStatus() {
     if (WasConnected && !UartConnected) {
       ReversingActive = false;
       forceSystemStopOnDisconnect();
+      triggerNavNotice("UART LOST", THEME_BTN_RED, 3000UL);
     }
     if (!WasConnected && UartConnected && !RemoteUsbMode) {
       // مزامنة الإعدادات المحفوظة مع ESP التحكم فور اتصال UART2 (مع بقاء RUN=0)
+      NavNoticeExpireMs = 0;
       syncAllSettingsToController();
     }
     updateNavBarStatusBanner();
@@ -1657,6 +1668,11 @@ void loop() {
   processUartRx();
   updateUartLinkStatus();
   processPendingEepromSave();
+
+  if (NavNoticeExpireMs > 0 && millis() >= NavNoticeExpireMs) {
+    NavNoticeExpireMs = 0;
+    updateNavBarStatusBanner();
+  }
 
   if (ToastActive && millis() >= ToastExpireMs) {
     ToastActive = false;
