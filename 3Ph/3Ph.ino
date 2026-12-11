@@ -75,8 +75,9 @@ float    OutputFreq    = 50.0f;         // تردد موجة الخرج باله
 float    ModIndex      = 0.86f;         // معامل التعديل (0.00 .. 1.00)
 uint32_t DeadtimeVal   = 6;             // زمن الميت بوحدة 100ns (2 .. 50 => 200ns .. 5000ns)
 int      Direction     = 1;             // اتجاه الدوران (1 = A-B-C, -1 = A-C-B)
-bool     IsRunning     = false;         // حالة تشغيل الإنفرتر (true = يعمل, false = متوقف)
-bool     AutoPrint     = false;         // تفعيل الطباعة التلقائية للجهود (false افتراضياً)
+volatile bool IsRunning     = false;         // حالة تشغيل الإنفرتر (true = يعمل, false = متوقف)
+bool          AutoPrint     = false;         // تفعيل الطباعة التلقائية للجهود (false افتراضياً)
+portMUX_TYPE  McpwmMux      = portMUX_INITIALIZER_UNLOCKED; // قفل تزامن MCPWM بين Core 0 و Core 1
 
 enum InverterRampState {
   RAMP_IDLE      = 0,                   // الإنفرتر متوقف (0%)
@@ -116,6 +117,7 @@ bool          HasSystemFault  = false;  // وجود خطأ في النظام (أ
 //    تتحكم في تشغيل وإيقاف البوابات الستة وتطبيق الـ Deadtime بأمان
 // =========================================================
 void stopInverter() {
+  portENTER_CRITICAL(&McpwmMux);
   IsRunning = false;
   RampGain  = 0.0f;
   RampState = RAMP_IDLE;
@@ -126,10 +128,12 @@ void stopInverter() {
     mcpwm_set_signal_low(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_B);
     PhaseActive[Index] = false;
   }
+  portEXIT_CRITICAL(&McpwmMux);
   Serial.println("\n>>> INVERTER STOPPED (All 6 Gates LOW) <<<");
 }
 
 void startInverter() {
+  portENTER_CRITICAL(&McpwmMux);
   mcpwm_timer_t Timers[3] = { MCPWM_TIMER_0, MCPWM_TIMER_1, MCPWM_TIMER_2 };
   for (int Index = 0; Index < 3; Index++) {
     mcpwm_set_duty_type(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
@@ -145,6 +149,7 @@ void startInverter() {
     RampGain  = 1.0f;
     RampState = RAMP_RUNNING;
   }
+  portEXIT_CRITICAL(&McpwmMux);
   Serial.println("\n>>> INVERTER RUNNING <<<");
 }
 
@@ -321,27 +326,27 @@ void processCommand(String Cmd) {
   char   Key    = LowerCmd.charAt(0);
   String ValStr = Cmd.substring(1);
 
-  if (LowerCmd == "spwm" || Key == 's') {
+  if (LowerCmd == "spwm" || LowerCmd == "s") {
     CurrentMode = MODE_SPWM;
     Serial.println("[CMD] Mode -> SPWM");
-  } else if (LowerCmd == "svpwm" || Key == 'v') {
+  } else if (LowerCmd == "svpwm" || LowerCmd == "v") {
     CurrentMode = MODE_SVPWM;
     Serial.println("[CMD] Mode -> SVPWM (Space Vector Modulation)");
-  } else if (LowerCmd == "sq180" || Key == 'q') {
+  } else if (LowerCmd == "sq180" || LowerCmd == "q") {
     CurrentMode = MODE_SQUARE;
     Serial.println("[CMD] Mode -> SQUARE WAVE (180 deg)");
-  } else if (LowerCmd == "sq120" || Key == 'w') {
+  } else if (LowerCmd == "sq120" || LowerCmd == "w") {
     CurrentMode = MODE_SQUARE_120;
     Serial.println("[CMD] Mode -> SQUARE WAVE (120 deg)");
-  } else if (LowerCmd == "off" || LowerCmd == "stop" || Key == 'x') {
+  } else if (LowerCmd == "off" || LowerCmd == "stop" || LowerCmd == "x") {
     stopInverter();
-  } else if (LowerCmd == "on" || LowerCmd == "start" || Key == 'o') {
+  } else if (LowerCmd == "on" || LowerCmd == "start" || LowerCmd == "o") {
     if (!IsRunning) startInverter();
     else Serial.println("[INFO] Already running.");
-  } else if (LowerCmd == "rev" || Key == 'r') {
+  } else if (LowerCmd == "rev" || LowerCmd == "r") {
     Direction = -Direction;
     Serial.println(Direction == 1 ? "[CMD] Direction -> FORWARD (A-B-C)" : "[CMD] Direction -> REVERSE (A-C-B)");
-  } else if (LowerCmd == "print" || Key == 'p') {
+  } else if (LowerCmd == "print" || LowerCmd == "p") {
     AutoPrint = !AutoPrint;
     Serial.print("[CMD] Auto Voltage Print -> "); Serial.println(AutoPrint ? "ON" : "OFF");
   } else if (LowerCmd.startsWith("out") || Key == 'f') {
@@ -644,7 +649,20 @@ void setup() {
   // 2. الانتظار 3 ثواني وكل المخارج LOW بالفعل
   delay(3000);
 
-  // 3. ربط البنات بوحدة MCPWM0 للـ 3 فازات
+  // 3. تهيئة التايمرات وإيقاف المخارج قبل ربط البنات بوحدة MCPWM0 لمنع أي نبضة لحظية
+  mcpwm_config_t PwmConfig;
+  PwmConfig.frequency    = SwitchingFreq;          // تردد الإشارة الحاملة (Carrier)
+  PwmConfig.cmpr_a       = 0.0;                    // نسبة التشغيل المبدئية A
+  PwmConfig.cmpr_b       = 0.0;                    // نسبة التشغيل المبدئية B
+  PwmConfig.counter_mode = MCPWM_UP_DOWN_COUNTER;  // وضع Phase Correct PWM (ضروري للـ SVPWM)
+  PwmConfig.duty_mode    = MCPWM_DUTY_MODE_0;      // Active High
+
+  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_0, &PwmConfig);
+  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_1, &PwmConfig);
+  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_2, &PwmConfig);
+  stopInverter();
+
+  // 4. ربط البنات بوحدة MCPWM0 للـ 3 فازات بعد التأمين
   mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0A, PIN_PWM_A_H);
   mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM0B, PIN_PWM_A_L);
 
@@ -654,22 +672,10 @@ void setup() {
   mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM2A, PIN_PWM_C_H);
   mcpwm_gpio_init(MCPWM_UNIT_0, MCPWM2B, PIN_PWM_C_L);
 
-  // 4. إعدادات التايمرات وتردد الـ PWM
-  mcpwm_config_t PwmConfig;
-  PwmConfig.frequency    = SwitchingFreq;          // تردد الإشارة الحاملة (Carrier)
-  PwmConfig.cmpr_a       = 50.0;                   // نسبة التشغيل المبدئية A
-  PwmConfig.cmpr_b       = 50.0;                   // نسبة التشغيل المبدئية B
-  PwmConfig.counter_mode = MCPWM_UP_DOWN_COUNTER;  // وضع Phase Correct PWM (ضروري للـ SVPWM)
-  PwmConfig.duty_mode    = MCPWM_DUTY_MODE_0;      // Active High
-
-  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_0, &PwmConfig);
-  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_1, &PwmConfig);
-  mcpwm_init(MCPWM_UNIT_0, MCPWM_TIMER_2, &PwmConfig);
-
-  // 5. البدء في حالة الإيقاف الآمن وفحص UART2 لمدة 3 ثواني
-  stopInverter();
+  // 5. فحص UART2 لمدة 3 ثواني وتشغيل مهمة القياسات والاتصال على Core 0
   BootWaitStartMs = millis();
   printStatus();
+  xTaskCreatePinnedToCore(commsAndMeasTask, "CommsMeasTask", 4096, NULL, 1, NULL, 0);
 }
 
 // =========================================================
@@ -693,57 +699,65 @@ void sendRampStatusPacket() {
   Serial2.println(Packet);
 }
 
-void loop() {
-  handleSerial();
-  processUart2Rx();
-  updateControlSource();
-  updateStatusLed();
-  sendRampStatusPacket();
+void commsAndMeasTask(void* PvParameters) {
+  (void)PvParameters;
+  unsigned long LastPrintMillis = millis();
 
-  static unsigned long LastSampleMicros = 0; // آخر وقت قراءة عينة ADC (us)
-  static unsigned long LastPrintMillis  = 0; // آخر وقت حساب وإرسال RMS (ms)
-  unsigned long NowMicros = micros();
-  unsigned long NowMillis = millis();
+  for (;;) {
+    handleSerial();
+    processUart2Rx();
+    updateControlSource();
+    updateStatusLed();
+    sendRampStatusPacket();
 
-  // أخذ عينة جهد كل 500 ميكروثانية (2kHz) سواء الإنفرتر يعمل أو متوقف
-  if (NowMicros - LastSampleMicros >= 500) {
-    LastSampleMicros = NowMicros;
+    // أخذ عينة جهد كل ~1ms (1kHz على Core 0) وحساب وإرسال الـ RMS كل 500ms
     sampleVoltages();
-  }
 
-  // حساب وإرسال الـ RMS كل 500 مللي ثانية (نصف ثانية)
-  if (NowMillis - LastPrintMillis >= 500) {
-    LastPrintMillis = NowMillis;
-    if (SampleCount > 0) {
-      RmsVA  = sqrt(SumSqVA  / SampleCount);
-      RmsVB  = sqrt(SumSqVB  / SampleCount);
-      RmsVN  = sqrt(SumSqVN  / SampleCount);
-      RmsVAB = sqrt(SumSqVAB / SampleCount);
-      RmsVAN = sqrt(SumSqVAN / SampleCount);
+    unsigned long NowMillis = millis();
+    if (NowMillis - LastPrintMillis >= 500) {
+      LastPrintMillis = NowMillis;
+      if (SampleCount > 0) {
+        RmsVA  = sqrt(SumSqVA  / SampleCount);
+        RmsVB  = sqrt(SumSqVB  / SampleCount);
+        RmsVN  = sqrt(SumSqVN  / SampleCount);
+        RmsVAB = sqrt(SumSqVAB / SampleCount);
+        RmsVAN = sqrt(SumSqVAN / SampleCount);
 
-      // تصفير ضوضاء السكون الخاصة بـ ESP32 ADC (< 1.65V) فقط بدون التأثير على التشغيل
-      if (RmsVA < 1.65f) RmsVA = 0.0f;
-      if (RmsVB < 1.65f) RmsVB = 0.0f;
-      if (RmsVN < 1.65f) RmsVN = 0.0f;
+        // تصفير ضوضاء السكون الخاصة بـ ESP32 ADC (< 1.65V) على جميع القيم المرسلة
+        if (RmsVA  < 1.65f) RmsVA  = 0.0f;
+        if (RmsVB  < 1.65f) RmsVB  = 0.0f;
+        if (RmsVN  < 1.65f) RmsVN  = 0.0f;
+        if (RmsVAB < 1.65f) RmsVAB = 0.0f;
+        if (RmsVAN < 1.65f) RmsVAN = 0.0f;
 
-      SumSqVA = SumSqVB = SumSqVN = SumSqVAB = SumSqVAN = 0.0;
-      SampleCount = 0;
+        SumSqVA = SumSqVB = SumSqVN = SumSqVAB = SumSqVAN = 0.0;
+        SampleCount = 0;
 
-      VanVolt = RmsVAN;
-      VabVolt = RmsVAB;
-      sendMeasPacket();
+        VanVolt = RmsVAN;
+        VabVolt = RmsVAB;
+        sendMeasPacket();
 
-      if (AutoPrint) {
-        printVoltages();
+        if (AutoPrint) {
+          printVoltages();
+        }
       }
     }
-  }
 
+    vTaskDelay(1);
+  }
+}
+
+void loop() {
   if (!IsRunning) return;
 
   static float         PhaseAngle = 0.0f;   // زاوية الطور الحالية بالراديان (0.0 .. 2*PI)
   static unsigned long LastMicros = 0;      // آخر وقت تحديث للـ PWM (us)
   unsigned long NowPwmMicros = micros();
+
+  // منع قفزة التعويض عند إعادة التشغيل بعد فترة توقف
+  if ((NowPwmMicros - LastMicros) > 2000UL) {
+    LastMicros = NowPwmMicros - 200UL;
+  }
 
   // تحديث كل 200 ميكروثانية (معدل تحديث 5kHz)
   const float StepDt = 0.0002f;             // 200us بالثانية
@@ -859,9 +873,13 @@ void loop() {
       }
     }
 
-    // تحديث مخارج الـ 3 فازات
-    setPhaseOutput(0, MCPWM_TIMER_0, ActiveA, DutyA);
-    setPhaseOutput(1, MCPWM_TIMER_1, ActiveB, DutyB);
-    setPhaseOutput(2, MCPWM_TIMER_2, ActiveC, DutyC);
+    // تحديث مخارج الـ 3 فازات بأمان مع تزامن Core 0
+    portENTER_CRITICAL(&McpwmMux);
+    if (IsRunning) {
+      setPhaseOutput(0, MCPWM_TIMER_0, ActiveA, DutyA);
+      setPhaseOutput(1, MCPWM_TIMER_1, ActiveB, DutyB);
+      setPhaseOutput(2, MCPWM_TIMER_2, ActiveC, DutyC);
+    }
+    portEXIT_CRITICAL(&McpwmMux);
   }
 }

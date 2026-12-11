@@ -1597,7 +1597,9 @@ void loop() {
 
           if (Changed) {
             markSettingsDirty();
-            sendControlPacket(ActiveModIdx);
+            if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1)) {
+              sendControlPacket(ActiveModIdx);
+            }
             drawModSliders(ActiveModIdx);
             drawModWaveform(ActiveModIdx);
           }
@@ -1728,9 +1730,17 @@ void loop() {
               navigateTo(PAGE_3PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
-              SystemRunning = !SystemRunning;
-              sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
-              drawThreePhaseBottomButtons();
+              if (!SystemRunning) {
+                if (UartConnected && !RemoteUsbMode && Active3PhMode != MOD_3PH_NONE) {
+                  SystemRunning = true;
+                  sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                  drawThreePhaseBottomButtons();
+                }
+              } else {
+                SystemRunning = false;
+                sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+                drawThreePhaseBottomButtons();
+              }
             } else {
               int Row1Y = CONTENT_Y;
               int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
@@ -1756,6 +1766,9 @@ void loop() {
                   if (TouchX >= (Cards[Index].X + 14) && TouchX <= (Cards[Index].X + 98) &&
                       TouchY >= (Cards[Index].Y + 54) && TouchY <= (Cards[Index].Y + 80)) {
                     Active3PhMode = (Active3PhMode == Cards[Index].Mode) ? MOD_3PH_NONE : Cards[Index].Mode;
+                    if (Active3PhMode == MOD_3PH_NONE) {
+                      SystemRunning = false;
+                    }
                     markSettingsDirty();
                     sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
                     drawThreePhaseCards();
