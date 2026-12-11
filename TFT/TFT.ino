@@ -4,6 +4,8 @@
 #include <XPT2046_Touchscreen.h>
 #include "ga3fr_img.h"    // ملف صورة جعفر العمدة (310x300)
 #include "arabic_title.h" // ملف صورة جملة "تيم جعفر العمدة يرحب بكم" (140x120)
+#include "mohanad_img.h"  // ملف صورة Mohanad The King (300x216)
+#include "team_img.h"     // ملف صورة التيم (350x196)
 
 // =========================================================
 // 1. تعريف أطراف التاتش على قناة HSPI (محفوظة)
@@ -1510,18 +1512,15 @@ void drawSurprisePage() {
   TftDisplay.drawString("Mohanad The King", SCREEN_W / 2, 68);
   TftDisplay.setFreeFont(NULL);
 
-  // إطار مكان الصورة (جاهز لاستبداله بـ pushImage لاحقاً)
+  // إطار وصورة Mohanad The King (300 x 216)
   int ImgX = 90;
   int ImgY = 92;
-  int ImgW = 300;
-  int ImgH = 216;
-  TftDisplay.fillRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_PANEL_BLUE);
-  TftDisplay.drawRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_GOLD);
-  TftDisplay.drawRoundRect(ImgX + 2, ImgY + 2, ImgW - 4, ImgH - 4, 10, THEME_GOLD_BD);
-
-  TftDisplay.setTextDatum(MC_DATUM);
-  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
-  TftDisplay.drawString("Image Space (300 x 216)", SCREEN_W / 2, ImgY + (ImgH / 2), 2);
+  int ImgW = mohanad_width;
+  int ImgH = mohanad_height;
+  TftDisplay.drawRoundRect(ImgX - 2, ImgY - 2, ImgW + 4, ImgH + 4, 8, THEME_GOLD);
+  TftDisplay.setSwapBytes(true);
+  TftDisplay.pushImage(ImgX, ImgY, mohanad_width, mohanad_height, mohanad_img);
+  TftDisplay.setSwapBytes(false);
 }
 
 void drawTeamNamesStrip() {
@@ -1556,17 +1555,15 @@ void drawMeetTeamPage() {
   TftDisplay.fillScreen(THEME_BG_DARK);
   drawNavBar("Meet the Team");
 
-  // إطار صورة التيم (جاهز لاستبداله بـ pushImage لاحقاً)
+  // إطار وصورة التيم (350 x 196)
   int ImgX = 65;
   int ImgY = 56;
-  int ImgW = 350;
-  int ImgH = 196;
-  TftDisplay.fillRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_PANEL_BLUE);
-  TftDisplay.drawRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_GOLD);
-
-  TftDisplay.setTextDatum(MC_DATUM);
-  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
-  TftDisplay.drawString("Team Photo Space (350 x 196)", SCREEN_W / 2, ImgY + (ImgH / 2), 2);
+  int ImgW = team_width;
+  int ImgH = team_height;
+  TftDisplay.drawRoundRect(ImgX - 2, ImgY - 2, ImgW + 4, ImgH + 4, 8, THEME_GOLD);
+  TftDisplay.setSwapBytes(true);
+  TftDisplay.pushImage(ImgX, ImgY, team_width, team_height, team_img);
+  TftDisplay.setSwapBytes(false);
 
   TeamPairIdx      = 0;
   LastTeamRotateMs = millis();
