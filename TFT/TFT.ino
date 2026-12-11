@@ -1664,10 +1664,88 @@ void setup() {
 // =========================================================
 // 18. الحلقة الرئيسية (Loop)
 // =========================================================
+void updateSimulatedRamp() {
+  if (ForceStart != 1 || UartConnected) return;
+
+  static unsigned long LastSimMs    = 0;
+  static float         SimGain      = 0.0f;
+  static bool          PrevRunning  = false;
+  static int           PrevDir      = 1;
+  unsigned long        Now          = millis();
+
+  if (SystemRunning && !PrevRunning) {
+    LastSimMs       = Now;
+    ReversingActive = false;
+    if (SoftStartSec <= 0) {
+      SimGain = 1.0f;
+      strcpy(RampStateText, "RUNNING");
+    } else {
+      strcpy(RampStateText, "STARTING");
+    }
+  } else if (!SystemRunning && PrevRunning) {
+    LastSimMs       = Now;
+    ReversingActive = false;
+    if (BrakingSec <= 0 || SimGain <= 0.0f) {
+      SimGain = 0.0f;
+      strcpy(RampStateText, "IDLE");
+    } else {
+      strcpy(RampStateText, "BRAKING");
+    }
+  } else if (SystemRunning && PhaseDirection != PrevDir) {
+    LastSimMs = Now;
+    if (BrakingSec > 0 || SoftStartSec > 0) {
+      ReversingActive = true;
+      strcpy(RampStateText, "REVERSING");
+    }
+  }
+  PrevRunning = SystemRunning;
+  PrevDir     = PhaseDirection;
+
+  if (Now - LastSimMs < 100UL) return;
+  float Dt = (Now - LastSimMs) / 1000.0f;
+  LastSimMs = Now;
+
+  if (strcmp(RampStateText, "REVERSING") == 0) {
+    SimGain = (BrakingSec <= 0) ? 0.0f : (SimGain - Dt / (float)BrakingSec);
+    if (SimGain <= 0.0f) {
+      SimGain = 0.0f;
+      if (SoftStartSec > 0) {
+        strcpy(RampStateText, "STARTING");
+      } else {
+        SimGain         = 1.0f;
+        ReversingActive = false;
+        strcpy(RampStateText, "RUNNING");
+      }
+    }
+  } else if (strcmp(RampStateText, "STARTING") == 0) {
+    SimGain = (SoftStartSec <= 0) ? 1.0f : (SimGain + Dt / (float)SoftStartSec);
+    if (SimGain >= 1.0f) {
+      SimGain         = 1.0f;
+      ReversingActive = false;
+      strcpy(RampStateText, "RUNNING");
+    }
+  } else if (strcmp(RampStateText, "BRAKING") == 0) {
+    SimGain = (BrakingSec <= 0) ? 0.0f : (SimGain - Dt / (float)BrakingSec);
+    if (SimGain <= 0.0f) {
+      SimGain = 0.0f;
+      strcpy(RampStateText, "IDLE");
+    }
+  } else {
+    return;
+  }
+
+  RampPercent = constrain((int)roundf(SimGain * 100.0f), 0, 100);
+  updateNavBarStatusBanner();
+  if (CurrentPage == PAGE_3PH_SETTING) {
+    updateSettingRampStatus();
+  }
+}
+
 void loop() {
   processUartRx();
   updateUartLinkStatus();
   processPendingEepromSave();
+  updateSimulatedRamp();
 
   if (NavNoticeExpireMs > 0 && millis() >= NavNoticeExpireMs) {
     NavNoticeExpireMs = 0;
