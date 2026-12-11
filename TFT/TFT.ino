@@ -54,15 +54,23 @@
 #define THEME_MUTED_BLUE 0x226D  // لون باهت للأزرار غير النشطة في الـ NavBar
 #define THEME_GRAY_BG    0x4228  // رمادي داكن للرسائل العائمة
 #define THEME_GRAY_BD    0xAD55  // إطار رمادي فاتح للرسائل العائمة
+#define THEME_GOLD       0xFEA0  // ذهبي ساطع لزرار Surprise والنصوص الملكية
+#define THEME_GOLD_BD    0xFFF0  // إطار ذهبي فاتح
 
 // =========================================================
-// 3. إحداثيات شاشة البداية (محفوظة)
+// 3. إحداثيات شاشة البداية (محفوظة مع رفع الجملة وإضافة Surprise)
 // =========================================================
 #define TITLE_IMG_X 333
-#define TITLE_IMG_Y 65
+#define TITLE_IMG_Y 16
+
+#define SURPRISE_BTN_X 338
+#define SURPRISE_BTN_Y 164
+#define SURPRISE_BTN_W 130
+#define SURPRISE_BTN_H 48
+#define SURPRISE_BTN_R 16
 
 #define JOIN_BTN_X  338
-#define JOIN_BTN_Y  240
+#define JOIN_BTN_Y  236
 #define JOIN_BTN_W  130
 #define JOIN_BTN_H  52
 #define JOIN_BTN_R  18
@@ -119,7 +127,9 @@ enum PageID {
   PAGE_1PH_SPWM      = 9,
   PAGE_1PH_UNIPOLAR  = 10,
   PAGE_1PH_SQUARE    = 11,
-  PAGE_1PH_SETTING   = 12
+  PAGE_1PH_SETTING   = 12,
+  PAGE_SURPRISE      = 13,
+  PAGE_TEAM          = 14
   // أي صفحة جديدة هتتضاف مستقبلاً تتحط هنا في الـ enum
 };
 
@@ -198,6 +208,8 @@ uint16_t LastBannerPillBg   = 0;               // لون خلفية آخر كب�
 char NavNoticeText[32]      = "";              // نص إشعار الحالة المؤقت في الـ NavBar
 uint16_t NavNoticeBg        = THEME_BTN_RED;   // لون خلفية الإشعار المؤقت
 unsigned long NavNoticeExpireMs = 0;           // وقت انتهاء الإشعار المؤقت (ms)
+int           TeamPairIdx       = 0;           // مؤشر شريط أسماء التيم الحالي (0 .. 3)
+unsigned long LastTeamRotateMs  = 0;           // آخر وقت تبديل لأسماء التيم (ms)
 
 // =========================================================
 // 6. متغيرات القياسات (تُحدَّث دورياً عبر UART2 من ESP التحكم)
@@ -532,7 +544,7 @@ void triggerNavNotice(const char* Text, uint16_t BgColor, unsigned long Duration
 }
 
 void updateNavBarStatusBanner() {
-  if (CurrentPage == PAGE_WELCOME) return;
+  if (CurrentPage == PAGE_WELCOME || CurrentPage == PAGE_SURPRISE) return;
 
   char Key[40]   = "TITLE";
   char Label[40] = "";
@@ -821,10 +833,16 @@ void drawNavBar(const char* Title) {
   TftDisplay.drawLine(FwdCenterX + 3, FwdCenterY, FwdCenterX - 5, FwdCenterY + 7, FwdFg);
 
   // --- 3. عنوان الصفحة أو بانر الحالة في المنتصف ---
-  CurrentNavTitle = Title;
-  LastNavBannerKey[0] = '\0';
-  LastBannerWasPill = false;
-  updateNavBarStatusBanner();
+  if (CurrentPage == PAGE_SURPRISE) {
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_BG_DARK, THEME_SKY_BLUE);
+    TftDisplay.drawString("Surprise", 206, NAVBAR_H / 2 + 1, 4);
+  } else {
+    CurrentNavTitle = Title;
+    LastNavBannerKey[0] = '\0';
+    LastBannerWasPill = false;
+    updateNavBarStatusBanner();
+  }
 
   // --- 4. أيقونة Home المكبرة والموحدة اللون على اليمين ---
   TftDisplay.fillRoundRect(HOME_BTN_X, HOME_BTN_Y, HOME_BTN_W, HOME_BTN_H, 8, THEME_BG_DARK);
@@ -859,6 +877,17 @@ void drawNavBar(const char* Title) {
     }
     TftDisplay.fillCircle(GearCx, GearCy, 8, THEME_WHITE);
     TftDisplay.fillCircle(GearCx, GearCy, 4, THEME_BG_DARK);
+  } else if (CurrentPage == PAGE_SURPRISE) {
+    // زرار صغير في الـ NavBar لصفحة Meet the Team
+    int TeamBtnX = 300;
+    int TeamBtnY = 7;
+    int TeamBtnW = 114;
+    int TeamBtnH = 32;
+    TftDisplay.fillRoundRect(TeamBtnX, TeamBtnY, TeamBtnW, TeamBtnH, 8, THEME_GOLD);
+    TftDisplay.drawRoundRect(TeamBtnX, TeamBtnY, TeamBtnW, TeamBtnH, 8, THEME_WHITE);
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_BG_DARK, THEME_GOLD);
+    TftDisplay.drawString("Meet the Team", TeamBtnX + (TeamBtnW / 2), TeamBtnY + (TeamBtnH / 2) + 1, 2);
   }
 
   // نقطة حالة اتصال الـ UART (أخضر متصل / أحمر غير متصل)
@@ -1218,6 +1247,16 @@ void showWelcomeScreen() {
   TftDisplay.pushImage(TITLE_IMG_X, TITLE_IMG_Y, arabic_title_width, arabic_title_height, arabic_title);
 
   TftDisplay.setSwapBytes(false); // إعادة الوضع الطبيعي للرسم والنصوص
+
+  // زرار Surprise الذهبي فوق JOIN
+  TftDisplay.fillRoundRect(SURPRISE_BTN_X, SURPRISE_BTN_Y, SURPRISE_BTN_W, SURPRISE_BTN_H, SURPRISE_BTN_R, THEME_GOLD);
+  TftDisplay.drawRoundRect(SURPRISE_BTN_X, SURPRISE_BTN_Y, SURPRISE_BTN_W, SURPRISE_BTN_H, SURPRISE_BTN_R, THEME_GOLD_BD);
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_BG_DARK, THEME_GOLD);
+  TftDisplay.setFreeFont(&FreeSansBold9pt7b);
+  TftDisplay.drawString("Surprise", SURPRISE_BTN_X + (SURPRISE_BTN_W / 2), SURPRISE_BTN_Y + (SURPRISE_BTN_H / 2));
+  TftDisplay.setFreeFont(NULL);
+
   TftDisplay.fillRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_BTN_GREEN);
   TftDisplay.drawRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_BTN_BORDER);
 
@@ -1458,6 +1497,80 @@ void drawScopePage() {
     TftDisplay.setTextColor(PhActive ? THEME_WHITE : THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
     TftDisplay.drawString(PhNames[i], Cx, PhBoxY + 64, 4);
   }
+}
+
+void drawSurprisePage() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  drawNavBar("Surprise");
+
+  // نص Mohanad The King بالذهبي فوق الصورة
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_GOLD, THEME_BG_DARK);
+  TftDisplay.setFreeFont(&FreeSansBold12pt7b);
+  TftDisplay.drawString("Mohanad The King", SCREEN_W / 2, 68);
+  TftDisplay.setFreeFont(NULL);
+
+  // إطار مكان الصورة (جاهز لاستبداله بـ pushImage لاحقاً)
+  int ImgX = 90;
+  int ImgY = 92;
+  int ImgW = 300;
+  int ImgH = 216;
+  TftDisplay.fillRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_GOLD);
+  TftDisplay.drawRoundRect(ImgX + 2, ImgY + 2, ImgW - 4, ImgH - 4, 10, THEME_GOLD_BD);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Image Space (300 x 216)", SCREEN_W / 2, ImgY + (ImgH / 2), 2);
+}
+
+void drawTeamNamesStrip() {
+  const char* TeamPairs[4] = {
+    "Yahia Hagag  -  Yousif Ahmed",
+    "Norhan Hazem  -  Nada Elhenawy",
+    "Yousif Waly  -  Yousif Elshyal",
+    "Yasser Elbahrawy  -  Shrief Elkholy"
+  };
+
+  const int StripX = 16;
+  const int StripY = 262;
+  const int StripW = 448;
+  const int StripH = 48;
+
+  TftDisplay.fillRoundRect(StripX, StripY, StripW, StripH, 12, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(StripX, StripY, StripW, StripH, 12, THEME_GOLD);
+  TftDisplay.drawRoundRect(StripX + 1, StripY + 1, StripW - 2, StripH - 2, 11, THEME_SKY_BLUE);
+
+  // نقاط صغيرة للمؤشر على الجانبين
+  TftDisplay.fillCircle(StripX + 18, StripY + (StripH / 2), 4, THEME_GOLD);
+  TftDisplay.fillCircle(StripX + StripW - 18, StripY + (StripH / 2), 4, THEME_GOLD);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.setFreeFont(&FreeSansBold9pt7b);
+  TftDisplay.drawString(TeamPairs[TeamPairIdx % 4], SCREEN_W / 2, StripY + (StripH / 2));
+  TftDisplay.setFreeFont(NULL);
+}
+
+void drawMeetTeamPage() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  drawNavBar("Meet the Team");
+
+  // إطار صورة التيم (جاهز لاستبداله بـ pushImage لاحقاً)
+  int ImgX = 65;
+  int ImgY = 56;
+  int ImgW = 350;
+  int ImgH = 196;
+  TftDisplay.fillRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(ImgX, ImgY, ImgW, ImgH, 12, THEME_GOLD);
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Team Photo Space (350 x 196)", SCREEN_W / 2, ImgY + (ImgH / 2), 2);
+
+  TeamPairIdx      = 0;
+  LastTeamRotateMs = millis();
+  drawTeamNamesStrip();
 }
 
 void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const char* SubTitle) {
@@ -2141,6 +2254,12 @@ void renderCurrentPage() {
     case PAGE_3PH_ADV_SET:
       draw3PhAdvSettingPage();
       break;
+    case PAGE_SURPRISE:
+      drawSurprisePage();
+      break;
+    case PAGE_TEAM:
+      drawMeetTeamPage();
+      break;
   }
 }
 
@@ -2278,6 +2397,12 @@ void loop() {
     }
   }
 
+  if (CurrentPage == PAGE_TEAM && (millis() - LastTeamRotateMs >= 3000UL)) {
+    LastTeamRotateMs = millis();
+    TeamPairIdx = (TeamPairIdx + 1) % 4;
+    drawTeamNamesStrip();
+  }
+
   uint16_t TouchX = 0, TouchY = 0;
 
   if (getTouchPoint(&TouchX, &TouchY)) {
@@ -2294,8 +2419,13 @@ void loop() {
       // أ. التعامل مع التاتش في شاشة الترحيب (Ga3fr Home)
       // ---------------------------------------------------
       if (CurrentPage == PAGE_WELCOME) {
-        if (TouchX >= JOIN_BTN_X && TouchX <= (JOIN_BTN_X + JOIN_BTN_W) &&
-            TouchY >= JOIN_BTN_Y && TouchY <= (JOIN_BTN_Y + JOIN_BTN_H)) {
+        if (TouchX >= SURPRISE_BTN_X && TouchX <= (SURPRISE_BTN_X + SURPRISE_BTN_W) &&
+            TouchY >= SURPRISE_BTN_Y && TouchY <= (SURPRISE_BTN_Y + SURPRISE_BTN_H)) {
+          TftDisplay.fillRoundRect(SURPRISE_BTN_X, SURPRISE_BTN_Y, SURPRISE_BTN_W, SURPRISE_BTN_H, SURPRISE_BTN_R, THEME_WHITE);
+          delay(120);
+          navigateTo(PAGE_SURPRISE);
+        } else if (TouchX >= JOIN_BTN_X && TouchX <= (JOIN_BTN_X + JOIN_BTN_W) &&
+                   TouchY >= JOIN_BTN_Y && TouchY <= (JOIN_BTN_Y + JOIN_BTN_H)) {
 
           TftDisplay.fillRoundRect(JOIN_BTN_X, JOIN_BTN_Y, JOIN_BTN_W, JOIN_BTN_H, JOIN_BTN_R, THEME_SKY_BLUE);
           delay(120);
@@ -2336,6 +2466,13 @@ void loop() {
               TouchX >= 368 && TouchX <= 414 &&
               TouchY >= 0 && TouchY <= (NAVBAR_H + 6)) {
             navigateTo(PAGE_3PH_ADV_SET);
+            return;
+          }
+          // زرار Meet the Team في صفحة Surprise
+          if (CurrentPage == PAGE_SURPRISE &&
+              TouchX >= 296 && TouchX <= 415 &&
+              TouchY >= 0 && TouchY <= (NAVBAR_H + 6)) {
+            navigateTo(PAGE_TEAM);
             return;
           }
         }
