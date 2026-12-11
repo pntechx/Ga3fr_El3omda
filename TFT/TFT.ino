@@ -118,7 +118,8 @@ enum PageID {
   PAGE_3PH_ADV_SET   = 8,
   PAGE_1PH_SPWM      = 9,
   PAGE_1PH_UNIPOLAR  = 10,
-  PAGE_1PH_SQUARE    = 11
+  PAGE_1PH_SQUARE    = 11,
+  PAGE_1PH_SETTING   = 12
   // أي صفحة جديدة هتتضاف مستقبلاً تتحط هنا في الـ enum
 };
 
@@ -711,7 +712,7 @@ void handleUartLine(const char* Line) {
         ReversingActive = false;
       }
       updateNavBarStatusBanner();
-      if (CurrentPage == PAGE_3PH_SETTING) {
+      if (CurrentPage == PAGE_3PH_SETTING || CurrentPage == PAGE_1PH_SETTING) {
         updateSettingRampStatus();
       }
     }
@@ -838,8 +839,8 @@ void drawNavBar(const char* Title) {
   // باب المنزل بلون الخلفية الداكنة ليعطي شكل الباب بوضوح
   TftDisplay.fillRect(HomeCenterX - 2, HomeTopY + 15, 5, 7, THEME_BG_DARK);
 
-  // --- 5. أيقونة الترس في صفحة 3-Phase Setting فقط ---
-  if (CurrentPage == PAGE_3PH_SETTING) {
+  // --- 5. أيقونة الترس في صفحات الـ Setting ---
+  if (CurrentPage == PAGE_3PH_SETTING || CurrentPage == PAGE_1PH_SETTING) {
     int GearBtnX = 372;
     int GearBtnY = 6;
     int GearBtnW = 38;
@@ -1488,7 +1489,7 @@ void drawModDetailPage(PageID Page) {
 #define SET_REV_H        68
 
 void updateSettingRampStatus() {
-  if (CurrentPage != PAGE_3PH_SETTING) return;
+  if (CurrentPage != PAGE_3PH_SETTING && CurrentPage != PAGE_1PH_SETTING) return;
 
   int BarX = SET_WAVE_X + 8;
   int BarY = SET_WAVE_Y + SET_WAVE_H - 24;
@@ -1672,6 +1673,128 @@ void draw3PhSettingPage() {
   drawReverseButton();
 }
 
+void draw1PhSettingWaveform() {
+  TftDisplay.fillRoundRect(SET_WAVE_X, SET_WAVE_Y, SET_WAVE_W, SET_WAVE_H, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(SET_WAVE_X, SET_WAVE_Y, SET_WAVE_W, SET_WAVE_H, 10, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(TL_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("1-Ph Output", SET_WAVE_X + 10, SET_WAVE_Y + 8, 2);
+
+  char FreqLabel[16];
+  snprintf(FreqLabel, sizeof(FreqLabel), "%d Hz", OutputFreqHz);
+  TftDisplay.setTextDatum(TR_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(FreqLabel, SET_WAVE_X + SET_WAVE_W - 10, SET_WAVE_Y + 8, 2);
+
+  int InnerX = SET_WAVE_X + 10;
+  int InnerW = SET_WAVE_W - 20;
+  int MidY   = SET_WAVE_Y + (SET_WAVE_H / 2) - 2;
+  int AmpMax = (SET_WAVE_H / 2) - 38;
+
+  TftDisplay.drawFastHLine(InnerX, MidY, InnerW, THEME_MUTED_BLUE);
+
+  float Cycles = 1.0f + ((float)(OutputFreqHz - 1) / 199.0f) * 6.0f;
+  int PhCount = ((SinglePhMask & 1) ? 1 : 0) + ((SinglePhMask & 2) ? 1 : 0) + ((SinglePhMask & 4) ? 1 : 0);
+
+  if (PhCount >= 1) {
+    int PrevY1 = MidY;
+    int PrevY2 = MidY;
+    for (int Px = 0; Px < InnerW; Px++) {
+      float Angle = (2.0f * PI * Cycles * Px) / (float)InnerW;
+      int CurX  = InnerX + Px;
+      int CurY1 = MidY - (int)(sinf(Angle) * AmpMax);
+      int CurY2 = MidY - (int)(sinf(Angle + PI) * AmpMax);
+      if (Px > 0) {
+        TftDisplay.drawLine(CurX - 1, PrevY1, CurX, CurY1, THEME_SKY_BLUE);
+        if (PhCount >= 2) {
+          TftDisplay.drawLine(CurX - 1, PrevY2, CurX, CurY2, THEME_BTN_GREEN);
+        }
+      }
+      PrevY1 = CurY1;
+      PrevY2 = CurY2;
+    }
+  }
+
+  updateSettingRampStatus();
+}
+
+void draw1PhConfigInfoCard() {
+  TftDisplay.fillRoundRect(SET_SEQ_X, SET_SEQ_Y, SET_SEQ_W, SET_SEQ_H, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(SET_SEQ_X, SET_SEQ_Y, SET_SEQ_W, SET_SEQ_H, 10, THEME_SKY_BLUE);
+
+  int Cx = SET_SEQ_X + (SET_SEQ_W / 2);
+  TftDisplay.setTextDatum(TC_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString("1-Phase Info", Cx, SET_SEQ_Y + 10, 4);
+  TftDisplay.drawFastHLine(SET_SEQ_X + 12, SET_SEQ_Y + 40, SET_SEQ_W - 24, THEME_SKY_BLUE);
+
+  int PhCount = ((SinglePhMask & 1) ? 1 : 0) + ((SinglePhMask & 2) ? 1 : 0) + ((SinglePhMask & 4) ? 1 : 0);
+  const char* TopoText = (PhCount >= 2) ? "2-Leg H-Bridge" : ((PhCount == 1) ? "1-Leg Half-Bridge" : "No Phase");
+
+  char PhBuf[24] = "Phases: ";
+  bool First = true;
+  const char* Names[3] = { "A", "B", "C" };
+  for (int i = 0; i < 3; i++) {
+    if (SinglePhMask & (1 << i)) {
+      if (!First) strcat(PhBuf, " & ");
+      strcat(PhBuf, Names[i]);
+      First = false;
+    }
+  }
+  if (First) strcat(PhBuf, "None");
+
+  const char* ModeNames[4] = { "None", "SPWM", "Unipolar", "Square" };
+
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(TopoText, Cx, SET_SEQ_Y + 68, 2);
+
+  TftDisplay.setTextColor(THEME_BTN_GREEN, THEME_PANEL_BLUE);
+  TftDisplay.drawString(PhBuf, Cx, SET_SEQ_Y + 106, 4);
+
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  char ModeBuf[24];
+  snprintf(ModeBuf, sizeof(ModeBuf), "Mode: %s", ModeNames[constrain((int)Active1PhMode, 0, 3)]);
+  TftDisplay.drawString(ModeBuf, Cx, SET_SEQ_Y + 148, 2);
+}
+
+void draw1PhSettingSlider() {
+  int FullW = SCREEN_W - 24;
+  TftDisplay.fillRoundRect(SET_SLIDER_X, SET_SLIDER_Y, FullW, SET_SLIDER_H, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(SET_SLIDER_X, SET_SLIDER_Y, FullW, SET_SLIDER_H, 10, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(TL_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Output Freq", SET_SLIDER_X + 12, SET_SLIDER_Y + 8, 2);
+
+  char FreqBuf[16];
+  snprintf(FreqBuf, sizeof(FreqBuf), "%d Hz", OutputFreqHz);
+  TftDisplay.setTextDatum(TR_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(FreqBuf, SET_SLIDER_X + FullW - 12, SET_SLIDER_Y + 8, 2);
+
+  float Ratio  = (float)(OutputFreqHz - 1) / 199.0f;
+  int   TrackX = SET_SLIDER_X + SET_TRACK_PAD;
+  int   TrackW = FullW - (SET_TRACK_PAD * 2);
+  int   FillW  = constrain((int)(Ratio * TrackW), 0, TrackW);
+
+  TftDisplay.fillRoundRect(TrackX, SET_TRACK_Y - 4, TrackW, 8, 4, THEME_BG_DARK);
+  if (FillW > 4) {
+    TftDisplay.fillRoundRect(TrackX, SET_TRACK_Y - 4, FillW, 8, 4, THEME_BTN_GREEN);
+  }
+  TftDisplay.fillCircle(TrackX + FillW, SET_TRACK_Y, 9, THEME_WHITE);
+  TftDisplay.drawCircle(TrackX + FillW, SET_TRACK_Y, 9, THEME_SKY_BLUE);
+}
+
+void draw1PhSettingPage() {
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  drawNavBar("1-Phase Setting");
+  draw1PhSettingWaveform();
+  draw1PhConfigInfoCard();
+  draw1PhSettingSlider();
+}
+
 // =========================================================
 // 15D. صفحة الإعدادات المتقدمة (أيقونة الترس)
 //      تتحكم في زمن Starting و Braking بسهمين، ووضع V/f، وزرار Default
@@ -1788,6 +1911,9 @@ void renderCurrentPage() {
     case PAGE_3PH_SETTING:
       draw3PhSettingPage();
       break;
+    case PAGE_1PH_SETTING:
+      draw1PhSettingPage();
+      break;
     case PAGE_3PH_ADV_SET:
       draw3PhAdvSettingPage();
       break;
@@ -1902,7 +2028,7 @@ void updateSimulatedRamp() {
 
   RampPercent = constrain((int)roundf(SimGain * 100.0f), 0, 100);
   updateNavBarStatusBanner();
-  if (CurrentPage == PAGE_3PH_SETTING) {
+  if (CurrentPage == PAGE_3PH_SETTING || CurrentPage == PAGE_1PH_SETTING) {
     updateSettingRampStatus();
   }
 }
@@ -1931,7 +2057,9 @@ void loop() {
 
   if (getTouchPoint(&TouchX, &TouchY)) {
     int ActiveModIdx = getModPageIndex(CurrentPage);
-    bool IsSettingSlider = (CurrentPage == PAGE_3PH_SETTING && TouchY >= SET_SLIDER_Y && TouchX <= (SET_SLIDER_X + SET_SLIDER_W));
+    bool IsSettingSlider = (TouchY >= SET_SLIDER_Y) &&
+                           ((CurrentPage == PAGE_3PH_SETTING && TouchX <= (SET_SLIDER_X + SET_SLIDER_W)) ||
+                            (CurrentPage == PAGE_1PH_SETTING && TouchX <= (SCREEN_W - 12)));
     unsigned long TouchCooldown = ((ActiveModIdx >= 0 && TouchY >= MOD_SLIDER_Y) || IsSettingSlider) ? 45 : 250;
 
     if (millis() - LastTouchTime > TouchCooldown) {
@@ -1978,8 +2106,8 @@ void loop() {
             goForward();
             return;
           }
-          // زرار الترس في صفحة 3-Phase Setting
-          if (CurrentPage == PAGE_3PH_SETTING &&
+          // زرار الترس في صفحات الـ Setting
+          if ((CurrentPage == PAGE_3PH_SETTING || CurrentPage == PAGE_1PH_SETTING) &&
               TouchX >= 368 && TouchX <= 414 &&
               TouchY >= 0 && TouchY <= (NAVBAR_H + 6)) {
             navigateTo(PAGE_3PH_ADV_SET);
@@ -2051,6 +2179,25 @@ void loop() {
             drawPhaseSequenceCard();
             drawReverseButton();
             drawSettingWaveform();
+            return;
+          }
+        }
+
+        // 4B2. فحص التاتش في صفحة إعدادات الـ 1-Phase
+        if (CurrentPage == PAGE_1PH_SETTING) {
+          int FullW = SCREEN_W - 24;
+          if (TouchX >= SET_SLIDER_X && TouchX <= (SET_SLIDER_X + FullW) &&
+              TouchY >= (SET_SLIDER_Y - 6) && TouchY <= (SET_SLIDER_Y + SET_SLIDER_H)) {
+            int TrackX = SET_SLIDER_X + SET_TRACK_PAD;
+            int TrackW = FullW - (SET_TRACK_PAD * 2);
+            int NewOutFreq = map(constrain((int)TouchX, TrackX, TrackX + TrackW), TrackX, TrackX + TrackW, 1, 200);
+            if (NewOutFreq != OutputFreqHz) {
+              OutputFreqHz = NewOutFreq;
+              markSettingsDirty();
+              sendSettingPacket();
+              draw1PhSettingSlider();
+              draw1PhSettingWaveform();
+            }
             return;
           }
         }
@@ -2148,7 +2295,7 @@ void loop() {
                 TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
               TftDisplay.fillRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
               delay(100);
-              navigateTo(PAGE_3PH_SETTING);
+              navigateTo(PAGE_1PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
               if (!SystemRunning) {
@@ -2234,7 +2381,7 @@ void loop() {
                 TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_Y + SCOPE_BTN_H)) {
               TftDisplay.fillRoundRect(Col1X, SCOPE_BTN_Y, MEAS_CARD_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_SKY_BLUE);
               delay(100);
-              navigateTo(PAGE_3PH_SETTING);
+              navigateTo(PAGE_1PH_SETTING);
             } else if (TouchX >= Col2X && TouchX <= (Col2X + MEAS_CARD_W) &&
                        TouchY >= SCOPE_BTN_Y && TouchY <= (SCOPE_BTN_H + SCOPE_BTN_Y)) {
               if (!SystemRunning) {
