@@ -172,6 +172,8 @@ int  RampPercent       = 0;      // نسبة التدريج الحالية (0 ..
 bool ReversingActive   = false;  // هل عملية عكس الدوران شغالة حالياً حتى الـ Steady State
 const char* CurrentNavTitle = "Ga3fr Control"; // عنوان الصفحة الحالية في الـ NavBar
 char LastNavBannerKey[40]   = "";              // كاش لمنع إعادة رسم بانر الـ NavBar بدون تغيير
+bool LastBannerWasPill      = false;           // هل آخر حالة مرسومة كانت كبسولة أم عنوان
+uint16_t LastBannerPillBg   = 0;               // لون خلفية آخر كبسولة مرسومة
 char NavNoticeText[32]      = "";              // نص إشعار الحالة المؤقت في الـ NavBar
 uint16_t NavNoticeBg        = THEME_BTN_RED;   // لون خلفية الإشعار المؤقت
 unsigned long NavNoticeExpireMs = 0;           // وقت انتهاء الإشعار المؤقت (ms)
@@ -515,17 +517,26 @@ void updateNavBarStatusBanner() {
   const int AreaW = 242;
   const int AreaH = 38;
 
-  TftDisplay.fillRect(AreaX, AreaY, AreaW, AreaH, THEME_SKY_BLUE);
-
   if (!ShowPill) {
+    TftDisplay.fillRect(AreaX, AreaY, AreaW, AreaH, THEME_SKY_BLUE);
     TftDisplay.setTextDatum(MC_DATUM);
     TftDisplay.setTextColor(THEME_BG_DARK, THEME_SKY_BLUE);
     TftDisplay.drawString(CurrentNavTitle, SCREEN_W / 2, NAVBAR_H / 2 + 1, 4);
+    LastBannerWasPill = false;
     return;
   }
 
-  TftDisplay.fillRoundRect(AreaX, AreaY + 2, AreaW, AreaH - 4, 8, PillBg);
-  TftDisplay.drawRoundRect(AreaX, AreaY + 2, AreaW, AreaH - 4, 8, THEME_WHITE);
+  if (!LastBannerWasPill || PillBg != LastBannerPillBg) {
+    if (!LastBannerWasPill) {
+      TftDisplay.fillRect(AreaX, AreaY, AreaW, AreaH, THEME_SKY_BLUE);
+    }
+    TftDisplay.fillRoundRect(AreaX, AreaY + 2, AreaW, AreaH - 4, 8, PillBg);
+    TftDisplay.drawRoundRect(AreaX, AreaY + 2, AreaW, AreaH - 4, 8, THEME_WHITE);
+  } else {
+    TftDisplay.fillRect(AreaX + 8, AreaY + 5, AreaW - 16, 18, PillBg);
+  }
+  LastBannerWasPill = true;
+  LastBannerPillBg  = PillBg;
 
   if (ShowBar) {
     int BarX = AreaX + 10;
@@ -742,6 +753,7 @@ void drawNavBar(const char* Title) {
   // --- 3. عنوان الصفحة أو بانر الحالة في المنتصف ---
   CurrentNavTitle = Title;
   LastNavBannerKey[0] = '\0';
+  LastBannerWasPill = false;
   updateNavBarStatusBanner();
 
   // --- 4. أيقونة Home المكبرة والموحدة اللون على اليمين ---
