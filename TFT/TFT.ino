@@ -165,6 +165,13 @@ bool getTouchPoint(uint16_t *TouchX, uint16_t *TouchY) {
 // 9. دوال إدارة التنقل (History Management)
 // =========================================================
 void navigateTo(PageID NewPage) {
+  // شاشة الترحيب (Home) خارج سجل التنقل حتى لا يرجع إليها زر Back
+  if (NewPage == PAGE_WELCOME) {
+    CurrentPage = NewPage;
+    renderCurrentPage();
+    return;
+  }
+
   if (HistoryIndex >= 0 && PageHistory[HistoryIndex] == NewPage) {
     CurrentPage = NewPage;
     renderCurrentPage();
