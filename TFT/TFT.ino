@@ -6,6 +6,7 @@
 
 // =========================================================
 // 1. تعريف أطراف التاتش على قناة HSPI (محفوظة)
+//    يحدد أطراف SPI للتاتش وقيم معايرة الضغط والإحداثيات
 // =========================================================
 #define T_CLK_PIN  14
 #define T_DO_PIN   12  // MISO
@@ -20,7 +21,8 @@
 #define TS_MAXY 3680
 
 // =========================================================
-// 1B. إعدادات اتصال UART مع ESP التحكم (RX2=16, TX2=17)
+// 1B. إعدادات اتصال UART2 مع ESP التحكم (RX2=16, TX2=17)
+//     يحدد سرعة الاتصال، فترات الـ Ping/Timeout، ومؤشر الحالة
 // =========================================================
 #define UART2_RX_PIN         16
 #define UART2_TX_PIN         17
@@ -99,6 +101,7 @@
 
 // =========================================================
 // 5. نظام إدارة الصفحات والمود (Navigation & State System)
+//    يدير سجل الصفحات، المود الرئيسي، مود الـ 3-Phase، وحالة التشغيل
 // =========================================================
 enum PageID {
   PAGE_WELCOME     = 0,
@@ -129,14 +132,14 @@ enum ThreePhaseSubMode {
 
 // سجل الصفحات (History Stack) للتنقل للأمام والخلف مثل المتصفح
 #define MAX_HISTORY 20
-PageID PageHistory[MAX_HISTORY];
-int HistoryIndex = -1;
-int HistoryMaxIndex = -1;
+PageID PageHistory[MAX_HISTORY];       // مصفوفة سجل الصفحات (0 .. MAX_HISTORY-1)
+int HistoryIndex    = -1;              // المؤشر الحالي في السجل (-1 .. MAX_HISTORY-1)
+int HistoryMaxIndex = -1;              // أقصى صفحة تم الوصول إليها للأمام (-1 .. MAX_HISTORY-1)
 
-PageID CurrentPage = PAGE_WELCOME;
-SystemMode CurrentMode = MODE_NONE;
-ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE;
-bool SystemRunning = false; // حالة تشغيل السيستم (مقفول افتراضياً)
+PageID            CurrentPage   = PAGE_WELCOME; // الصفحة المعروضة حالياً (PAGE_WELCOME .. PAGE_3PH_SETTING)
+SystemMode        CurrentMode   = MODE_NONE;    // المود الجانبي النشط (NONE / MEAS / 3PH / 1PH)
+ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE; // مود الـ 3-Phase الفعال (0=NONE .. 4=SQ120)
+bool              SystemRunning = false;        // حالة تشغيل السيستم (false = متوقف, true = يعمل)
 
 struct ThreePhaseConfig {
   int ModIndex;      // 0 .. 100 (%)
@@ -152,28 +155,30 @@ ThreePhaseConfig ThreePhConfigs[4] = {
 };
 
 // =========================================================
-// 6. متغيرات القياسات (للتحديث لاحقاً عبر الـ Communication)
+// 6. متغيرات القياسات (تُحدَّث دورياً عبر UART2 من ESP التحكم)
+//    تحفظ آخر قيم RMS مستلمة لعرضها في كروت الـ Measure
 // =========================================================
-float VanVolt   = 0.0f;
-float VabVolt   = 0.0f;
-float IdcAmpere = 0.0f;
-float VacAmpere = 0.0f;
+float VanVolt   = 0.0f; // جهد الفازة للنيوترال (V)
+float VabVolt   = 0.0f; // الجهد الخطي بين فازتين (V)
+float IdcAmpere = 0.0f; // تيار الدخل المستمر (A)
+float VacAmpere = 0.0f; // تيار الخرج المتردد (A)
 
 // =========================================================
 // 7. الكائنات والمتغيرات العامة
+//    كائنات الشاشة والتاتش ومتغيرات توقيت اللمس وحالة اتصال UART2
 // =========================================================
 SPIClass TouchSpi(HSPI);
 XPT2046_Touchscreen TouchScreen(T_CS_PIN);
 TFT_eSPI TftDisplay = TFT_eSPI();
 
-unsigned long LastTouchTime = 0;
-unsigned long LastUartPingTime = 0;
-unsigned long LastUartRxTime = 0;
-bool HasUartRx = false;
-bool UartConnected = false;
+unsigned long LastTouchTime    = 0;     // آخر وقت استجابة للتاتش (ms)
+unsigned long LastUartPingTime = 0;     // آخر وقت إرسال PING (ms)
+unsigned long LastUartRxTime   = 0;     // آخر وقت استقبال رد من ESP التحكم (ms)
+bool          HasUartRx        = false; // هل تم استلام أي بيانات من UART2 (true / false)
+bool          UartConnected    = false; // حالة اتصال UART2 الحالية (true = أخضر, false = أحمر)
 
-char UartRxBuf[96];
-uint8_t UartRxLen = 0;
+char    UartRxBuf[96];                  // بافر استقبال سطور UART2
+uint8_t UartRxLen = 0;                  // طول السطر الحالي في البافر (0 .. 95)
 
 // تعريفات مسبقة للدوال
 void drawUartStatusDot();
@@ -528,7 +533,7 @@ void drawMeasureCards() {
   drawMeasureCard(Col1X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "an", "Volt",   VanVolt);
   drawMeasureCard(Col2X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ab", "Volt",   VabVolt);
   drawMeasureCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "dc", "Ampere", IdcAmpere);
-  drawMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ac", "Ampere", VacAmpere);
+  drawMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "ac", "Ampere", VacAmpere);
 
   drawGreenActionButton("Show Scope");
 }
