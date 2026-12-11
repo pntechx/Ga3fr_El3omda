@@ -31,7 +31,7 @@
 #define UART_PING_INTERVAL_MS 1000
 #define UART_TIMEOUT_MS      2500
 
-#define UART_DOT_X           398
+#define UART_DOT_X           106
 #define UART_DOT_Y           23
 #define UART_DOT_R           8
 
@@ -88,7 +88,7 @@
 #define HOME_BTN_Y      5
 
 // منطقة استجابة التاتش الموسعة لزرار الـ Home (تغطي الزاوية اليمنى بالكامل)
-#define HOME_HIT_X1     412
+#define HOME_HIT_X1     416
 #define HOME_HIT_X2     480
 #define HOME_HIT_Y1     0
 #define HOME_HIT_Y2     56
@@ -642,7 +642,7 @@ void drawNavBar(const char* Title) {
 
   // --- 5. أيقونة الترس في صفحة 3-Phase Setting فقط ---
   if (CurrentPage == PAGE_3PH_SETTING) {
-    int GearBtnX = 342;
+    int GearBtnX = 372;
     int GearBtnY = 6;
     int GearBtnW = 38;
     int GearBtnH = 34;
@@ -1613,7 +1613,7 @@ void loop() {
           }
           // زرار الترس في صفحة 3-Phase Setting
           if (CurrentPage == PAGE_3PH_SETTING &&
-              TouchX >= 338 && TouchX <= 384 &&
+              TouchX >= 368 && TouchX <= 414 &&
               TouchY >= 0 && TouchY <= (NAVBAR_H + 6)) {
             navigateTo(PAGE_3PH_ADV_SET);
             return;
