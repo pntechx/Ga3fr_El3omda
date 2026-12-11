@@ -125,6 +125,19 @@ SystemMode CurrentMode = MODE_NONE;
 ThreePhaseSubMode Active3PhMode = MOD_3PH_NONE;
 bool SystemRunning = false; // حالة تشغيل السيستم (مقفول افتراضياً)
 
+struct ThreePhaseConfig {
+  int ModIndex;      // 0 .. 100 (%)
+  long SwitchFreqHz; // 100 .. 60000 (Hz)
+};
+
+// إعدادات كل مود من الـ 4 (SVM, SPWM, Square 180, Square 120)
+ThreePhaseConfig ThreePhConfigs[4] = {
+  { 80, 10000 }, // SVM
+  { 80, 10000 }, // SPWM
+  { 100, 1000 }, // Square 180
+  { 100, 1000 }  // Square 120
+};
+
 // =========================================================
 // 6. متغيرات القياسات (للتحديث لاحقاً عبر الـ Communication)
 // =========================================================
@@ -158,6 +171,10 @@ void updateMeasureValues();
 void drawPlaceholderPanel(const char* Title);
 void drawActiveModeContent();
 void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const char* SubTitle);
+int getModPageIndex(PageID Page);
+void drawModWaveform(int ModeIdx);
+void drawModSliders(int ModeIdx);
+void drawModDetailPage(PageID Page);
 
 // =========================================================
 // 8. دالة قراءة التاتش المضبوطة (محفوظة)
@@ -631,6 +648,177 @@ void drawPlaceholderPage(const char* NavTitle, const char* PanelTitle, const cha
   TftDisplay.drawString(SubTitle, SCREEN_W / 2, PanelY + (PanelH / 2) + 20, 2);
 }
 
+// =========================================================
+// 15B. صفحات المودات الأربعة (رسم الموجة + السلايدرز)
+// =========================================================
+#define MOD_PLOT_X       14
+#define MOD_PLOT_Y       54
+#define MOD_PLOT_W       452
+#define MOD_PLOT_H       184
+
+#define MOD_SLIDER_Y     246
+#define MOD_SLIDER_H     68
+#define MOD_SLIDER_W     220
+#define MOD_SLIDER1_X    14
+#define MOD_SLIDER2_X    246
+#define MOD_TRACK_PAD    14
+#define MOD_TRACK_Y      (MOD_SLIDER_Y + 44)
+#define MOD_TRACK_W      (MOD_SLIDER_W - (MOD_TRACK_PAD * 2)) // 192
+
+int getModPageIndex(PageID Page) {
+  switch (Page) {
+    case PAGE_3PH_SVM:   return 0;
+    case PAGE_3PH_SPWM:  return 1;
+    case PAGE_3PH_SQ180: return 2;
+    case PAGE_3PH_SQ120: return 3;
+    default:             return -1;
+  }
+}
+
+void drawModWaveform(int ModeIdx) {
+  TftDisplay.fillRoundRect(MOD_PLOT_X, MOD_PLOT_Y, MOD_PLOT_W, MOD_PLOT_H, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(MOD_PLOT_X, MOD_PLOT_Y, MOD_PLOT_W, MOD_PLOT_H, 10, THEME_SKY_BLUE);
+
+  int InnerX = MOD_PLOT_X + 12;
+  int InnerW = MOD_PLOT_W - 24;
+  int MidY   = MOD_PLOT_Y + (MOD_PLOT_H / 2) + 6;
+  int AmpMax = (MOD_PLOT_H / 2) - 24; // ~68px
+
+  // شبكة مرجعية خفيفة
+  TftDisplay.drawFastHLine(InnerX, MidY, InnerW, THEME_MUTED_BLUE);
+  TftDisplay.drawFastHLine(InnerX, MidY - AmpMax, InnerW, THEME_BG_DARK);
+  TftDisplay.drawFastHLine(InnerX, MidY + AmpMax, InnerW, THEME_BG_DARK);
+  for (int DegStep = 1; DegStep < 6; DegStep++) {
+    int GridX = InnerX + (InnerW * DegStep) / 6;
+    TftDisplay.drawFastVLine(GridX, MOD_PLOT_Y + 24, MOD_PLOT_H - 34, THEME_BG_DARK);
+  }
+
+  TftDisplay.setTextDatum(TL_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString("Expected Phase Output (Van)", MOD_PLOT_X + 12, MOD_PLOT_Y + 6, 2);
+
+  float ModRatio = ThreePhConfigs[ModeIdx].ModIndex / 100.0f;
+  // كثافة النبضات المرسومة تتغير بصرياً مع تردد التبديل (100Hz .. 60kHz)
+  int CarrierCycles = map(ThreePhConfigs[ModeIdx].SwitchFreqHz, 100, 60000, 8, 42);
+  CarrierCycles = constrain(CarrierCycles, 8, 42);
+
+  int PrevX = InnerX;
+  int PrevY = MidY;
+
+  for (int Px = 0; Px < InnerW; Px++) {
+    float PhaseRad = (2.0f * PI * Px) / (float)InnerW;
+    float NormOut  = 0.0f;
+    float RefWave  = 0.0f;
+
+    if (ModeIdx == 0) {
+      // SVM: حقن التوافقية الثالثة + موجة PWM ثلاثية المستويات للـ Phase (±1/3, ±2/3)
+      float Ref = ModRatio * (sinf(PhaseRad) + (1.0f / 6.0f) * sinf(3.0f * PhaseRad)) * 1.15f;
+      Ref = constrain(Ref, -1.0f, 1.0f);
+      RefWave = Ref;
+      float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+      float Step = (fabsf(Ref) > fabsf(Tri)) ? ((Ref >= 0) ? 0.85f : -0.85f) : ((Ref >= 0) ? 0.35f : -0.35f);
+      NormOut = (ModRatio < 0.02f) ? 0.0f : Step;
+    } else if (ModeIdx == 1) {
+      // SPWM: مقارنة الجيب مع المثلث
+      float Ref = ModRatio * sinf(PhaseRad);
+      RefWave = Ref;
+      float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
+      NormOut = (ModRatio < 0.02f) ? 0.0f : ((Ref >= Tri) ? 0.90f : -0.90f);
+    } else if (ModeIdx == 2) {
+      // Square 180: موجة سداسية الخطوات (±Vdc/3, ±2Vdc/3)
+      float Deg = (360.0f * Px) / (float)InnerW;
+      if      (Deg < 60.0f)  NormOut =  0.45f;
+      else if (Deg < 120.0f) NormOut =  0.90f;
+      else if (Deg < 180.0f) NormOut =  0.45f;
+      else if (Deg < 240.0f) NormOut = -0.45f;
+      else if (Deg < 300.0f) NormOut = -0.90f;
+      else                   NormOut = -0.45f;
+      NormOut *= ModRatio;
+    } else {
+      // Square 120: توصيل 120 درجة مع فترة صفرية 60 درجة
+      float Deg = (360.0f * Px) / (float)InnerW;
+      if      (Deg < 120.0f) NormOut =  0.85f;
+      else if (Deg < 180.0f) NormOut =  0.0f;
+      else if (Deg < 300.0f) NormOut = -0.85f;
+      else                   NormOut =  0.0f;
+      NormOut *= ModRatio;
+    }
+
+    int CurX = InnerX + Px;
+    int CurY = MidY - (int)(NormOut * AmpMax);
+
+    if (Px > 0) {
+      if (CurY != PrevY) {
+        TftDisplay.drawFastVLine(CurX, min(PrevY, CurY), abs(CurY - PrevY) + 1, THEME_SKY_BLUE);
+      } else {
+        TftDisplay.drawPixel(CurX, CurY, THEME_SKY_BLUE);
+      }
+      if (ModeIdx == 0 || ModeIdx == 1) {
+        int RefY = MidY - (int)(RefWave * AmpMax * 0.85f);
+        TftDisplay.drawPixel(CurX, RefY, THEME_BTN_GREEN);
+      }
+    }
+    PrevX = CurX;
+    PrevY = CurY;
+  }
+}
+
+void drawSingleSliderBox(int BoxX, const char* Title, const char* ValueText, float Ratio) {
+  TftDisplay.fillRoundRect(BoxX, MOD_SLIDER_Y, MOD_SLIDER_W, MOD_SLIDER_H, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(BoxX, MOD_SLIDER_Y, MOD_SLIDER_W, MOD_SLIDER_H, 10, THEME_SKY_BLUE);
+
+  TftDisplay.setTextDatum(TL_DATUM);
+  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Title, BoxX + 12, MOD_SLIDER_Y + 8, 2);
+
+  TftDisplay.setTextDatum(TR_DATUM);
+  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(ValueText, BoxX + MOD_SLIDER_W - 12, MOD_SLIDER_Y + 8, 2);
+
+  int TrackX = BoxX + MOD_TRACK_PAD;
+  int FillW  = (int)(Ratio * MOD_TRACK_W);
+  FillW = constrain(FillW, 0, MOD_TRACK_W);
+
+  // خلفية التراك
+  TftDisplay.fillRoundRect(TrackX, MOD_TRACK_Y - 4, MOD_TRACK_W, 8, 4, THEME_BG_DARK);
+  // الجزء المملوء
+  if (FillW > 4) {
+    TftDisplay.fillRoundRect(TrackX, MOD_TRACK_Y - 4, FillW, 8, 4, THEME_BTN_GREEN);
+  }
+  // مؤشر السلايدر (Thumb)
+  int ThumbX = TrackX + FillW;
+  TftDisplay.fillCircle(ThumbX, MOD_TRACK_Y, 9, THEME_WHITE);
+  TftDisplay.drawCircle(ThumbX, MOD_TRACK_Y, 9, THEME_SKY_BLUE);
+}
+
+void drawModSliders(int ModeIdx) {
+  char ModBuf[16];
+  snprintf(ModBuf, sizeof(ModBuf), "%d%%", ThreePhConfigs[ModeIdx].ModIndex);
+  float ModRatio = ThreePhConfigs[ModeIdx].ModIndex / 100.0f;
+  drawSingleSliderBox(MOD_SLIDER1_X, "Mod Index", ModBuf, ModRatio);
+
+  char FreqBuf[16];
+  long Freq = ThreePhConfigs[ModeIdx].SwitchFreqHz;
+  if (Freq >= 1000) {
+    snprintf(FreqBuf, sizeof(FreqBuf), "%.1f kHz", Freq / 1000.0f);
+  } else {
+    snprintf(FreqBuf, sizeof(FreqBuf), "%ld Hz", Freq);
+  }
+  float FreqRatio = (float)(Freq - 100) / (float)(60000 - 100);
+  drawSingleSliderBox(MOD_SLIDER2_X, "Sw. Freq", FreqBuf, FreqRatio);
+}
+
+void drawModDetailPage(PageID Page) {
+  const char* Titles[4] = { "SVM", "SPWM", "Square 180", "Square 120" };
+  int ModeIdx = getModPageIndex(Page);
+  if (ModeIdx < 0) return;
+
+  TftDisplay.fillScreen(THEME_BG_DARK);
+  drawNavBar(Titles[ModeIdx]);
+  drawModWaveform(ModeIdx);
+  drawModSliders(ModeIdx);
+}
+
 void renderCurrentPage() {
   switch (CurrentPage) {
     case PAGE_WELCOME:
@@ -643,16 +831,10 @@ void renderCurrentPage() {
       drawPlaceholderPage("Scope", "Oscilloscope", "Coming Soon");
       break;
     case PAGE_3PH_SVM:
-      drawPlaceholderPage("SVM", "SVM Settings", "Coming Soon");
-      break;
     case PAGE_3PH_SPWM:
-      drawPlaceholderPage("SPWM", "SPWM Settings", "Coming Soon");
-      break;
     case PAGE_3PH_SQ180:
-      drawPlaceholderPage("Square 180", "Square 180 Settings", "Coming Soon");
-      break;
     case PAGE_3PH_SQ120:
-      drawPlaceholderPage("Square 120", "Square 120 Settings", "Coming Soon");
+      drawModDetailPage(CurrentPage);
       break;
     case PAGE_3PH_SETTING:
       drawPlaceholderPage("Setting", "3-Phase Settings", "Coming Soon");
@@ -697,7 +879,10 @@ void loop() {
   uint16_t TouchX = 0, TouchY = 0;
 
   if (getTouchPoint(&TouchX, &TouchY)) {
-    if (millis() - LastTouchTime > 250) {
+    int ActiveModIdx = getModPageIndex(CurrentPage);
+    unsigned long TouchCooldown = (ActiveModIdx >= 0 && TouchY >= MOD_SLIDER_Y) ? 45 : 250;
+
+    if (millis() - LastTouchTime > TouchCooldown) {
       LastTouchTime = millis();
 
       // ---------------------------------------------------
@@ -743,6 +928,35 @@ void loop() {
             goForward();
             return;
           }
+        }
+
+        // 4. فحص السلايدرز داخل صفحات المودات الأربعة
+        if (ActiveModIdx >= 0 && TouchY >= MOD_SLIDER_Y && TouchY <= (MOD_SLIDER_Y + MOD_SLIDER_H)) {
+          bool Changed = false;
+
+          if (TouchX >= MOD_SLIDER1_X && TouchX <= (MOD_SLIDER1_X + MOD_SLIDER_W)) {
+            int TrackX = MOD_SLIDER1_X + MOD_TRACK_PAD;
+            int NewMod = map(constrain((int)TouchX, TrackX, TrackX + MOD_TRACK_W), TrackX, TrackX + MOD_TRACK_W, 0, 100);
+            if (NewMod != ThreePhConfigs[ActiveModIdx].ModIndex) {
+              ThreePhConfigs[ActiveModIdx].ModIndex = NewMod;
+              Changed = true;
+            }
+          } else if (TouchX >= MOD_SLIDER2_X && TouchX <= (MOD_SLIDER2_X + MOD_SLIDER_W)) {
+            int TrackX = MOD_SLIDER2_X + MOD_TRACK_PAD;
+            long RawFreq = map(constrain((int)TouchX, TrackX, TrackX + MOD_TRACK_W), TrackX, TrackX + MOD_TRACK_W, 100, 60000);
+            long NewFreq = ((RawFreq + 50) / 100) * 100;
+            NewFreq = constrain(NewFreq, 100L, 60000L);
+            if (NewFreq != ThreePhConfigs[ActiveModIdx].SwitchFreqHz) {
+              ThreePhConfigs[ActiveModIdx].SwitchFreqHz = NewFreq;
+              Changed = true;
+            }
+          }
+
+          if (Changed) {
+            drawModSliders(ActiveModIdx);
+            drawModWaveform(ActiveModIdx);
+          }
+          return;
         }
 
         // 3. فحص الضغط داخل الصفحة الرئيسية
