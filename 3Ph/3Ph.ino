@@ -1,4 +1,6 @@
 #include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_INA219.h>
 #include "driver/mcpwm.h"
 
 // =========================================================
@@ -29,6 +31,13 @@ const int PIN_ADC_VA = 39;              // قراءة جهد فازة A (VN)
 const int PIN_ADC_VB = 36;              // قراءة جهد فازة B (VP)
 const int PIN_ADC_VN = 34;              // قراءة جهد النيوترال (G34)
 
+// أطراف I2C لحساس التيار INA219 (الافتراضية في ESP32)
+const int PIN_I2C_SDA = 21;
+const int PIN_I2C_SCL = 22;
+
+Adafruit_INA219 Ina219;
+bool Ina219Ready = false;
+
 // معامل تكبير مجزئ الجهد: (RH + RL) / RL = (100k + 10k) / 10k = 11.0
 const float VOLTAGE_DIVIDER_RATIO = (100.0f + 10.0f) / 10.0f;
 
@@ -52,7 +61,7 @@ float RmsVAN = 0.0f;                    // القيمة الفعالة لجهد 
 // متغيرات القياسات المرسلة عبر UART2 (متوافقة مع TFT.ino)
 float VanVolt   = 0.0f;                 // قيمة VAN المرسلة للشاشة (V)
 float VabVolt   = 0.0f;                 // قيمة VAB المرسلة للشاشة (V)
-float IdcAmpere = 0.0f;                 // تيار الدخل DC (محجوز مستقبلاً: 0.0)
+float IdcAmpere = 0.0f;                 // تيار الدخل DC المقاس عبر INA219 (A)
 float VacAmpere = 0.0f;                 // تيار الخرج AC (محجوز مستقبلاً: 0.0)
 
 // =========================================================
@@ -189,10 +198,12 @@ void setPhaseOutput(int PhaseIdx, mcpwm_timer_t Timer, bool Active, float Duty) 
   }
 
   if (!PhaseActive[PhaseIdx]) {
+    mcpwm_set_duty(MCPWM_UNIT_0, Timer, MCPWM_OPR_A, Duty);
     mcpwm_set_duty_type(MCPWM_UNIT_0, Timer, MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
     mcpwm_set_duty_type(MCPWM_UNIT_0, Timer, MCPWM_OPR_B, MCPWM_DUTY_MODE_0);
     mcpwm_deadtime_enable(MCPWM_UNIT_0, Timer, MCPWM_ACTIVE_HIGH_COMPLIMENT_MODE, DeadtimeVal, DeadtimeVal);
     PhaseActive[PhaseIdx] = true;
+    return;
   }
   mcpwm_set_duty(MCPWM_UNIT_0, Timer, MCPWM_OPR_A, Duty);
 }
@@ -213,7 +224,8 @@ void printVoltages() {
   Serial.print("VB: ");   Serial.print(RmsVB, 2);  Serial.print(" V  |  ");
   Serial.print("VN: ");   Serial.print(RmsVN, 2);  Serial.print(" V  |  ");
   Serial.print("VAB: ");  Serial.print(RmsVAB, 2); Serial.print(" V  |  ");
-  Serial.print("VAN: ");  Serial.print(RmsVAN, 2); Serial.println(" V");
+  Serial.print("VAN: ");  Serial.print(RmsVAN, 2);    Serial.print(" V  |  ");
+  Serial.print("IDC: ");  Serial.print(IdcAmpere, 2); Serial.println(" A");
 }
 
 void printManual() {
@@ -605,54 +617,6 @@ void handleUart2Line(const char* Line) {
     return;
   }
 
-  if (strncmp(Line, "1PH,", 4) == 0) {
-    int  RunVal  = 0;
-    int  ModeVal = 0;
-    int  MaskVal = 0;
-    int  ModVal  = 0;
-    long FreqVal = 0;
-
-    if (sscanf(Line + 4, "RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
-               &RunVal, &ModeVal, &MaskVal, &ModVal, &FreqVal) == 5) {
-      HasUartRx = true;
-      LastUartRxTime = millis();
-      if (ActiveControl != CTRL_UART2) {
-        switchToUart2Control("UART2 1PH received -> Switched to TFT Control.");
-      }
-
-      int  NewSingleMode = constrain(ModeVal, 0, 3);
-      bool ModeChanged   = (!IsSinglePhase) || (SinglePhMode != NewSingleMode);
-      IsSinglePhase = true;
-      SinglePhMode  = NewSingleMode;
-      SinglePhMask  = (uint8_t)constrain(MaskVal, 0, 7);
-
-      if (ModVal >= 0 && ModVal <= 100) {
-        ModIndex = ModVal / 100.0f;
-      }
-
-      if (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq) {
-        SwitchingFreq = (uint32_t)FreqVal;
-        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
-        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
-        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
-      }
-
-      if (RunVal == 1 && SinglePhMode >= 1 && SinglePhMode <= 3 && SinglePhMask != 0) {
-        if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
-      } else {
-        requestStopInverter();
-      }
-
-      if (ModeChanged) {
-        Serial.println("\n[MODE CHANGE - UART2 1PH]");
-        printStatus();
-      }
-
-      Serial2.println("ACK");
-    }
-    return;
-  }
-
   if (strncmp(Line, "ADV,", 4) == 0) {
     int NewStart = 2;
     int NewBrake = 2;
@@ -772,6 +736,11 @@ void setup() {
 
   Serial.begin(115200);
   Serial2.begin(UART2_BAUD, SERIAL_8N1, UART2_RX_PIN, UART2_TX_PIN);
+
+  // تهيئة I2C وحساس التيار INA219
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  Ina219Ready = Ina219.begin();
+  Serial.println(Ina219Ready ? "[INA219] Ready." : "[INA219] Not found! Check wiring (SDA=21, SCL=22).");
   Serial.println("\n=================================================");
   Serial.println("  3-Phase Inverter Ready (SPWM / SVPWM / Square) ");
   Serial.println("=================================================");
@@ -865,8 +834,9 @@ void commsAndMeasTask(void* PvParameters) {
         SumSqVA = SumSqVB = SumSqVN = SumSqVAB = SumSqVAN = 0.0;
         SampleCount = 0;
 
-        VanVolt = RmsVAN;
-        VabVolt = RmsVAB;
+        VanVolt   = RmsVAN;
+        VabVolt   = RmsVAB;
+        IdcAmpere = Ina219Ready ? (Ina219.getCurrent_mA() / 1000.0f) : 0.0f;
         sendMeasPacket();
 
         if (AutoPrint) {
