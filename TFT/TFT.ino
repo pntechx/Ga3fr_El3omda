@@ -205,7 +205,8 @@ int  OutputFreqHz   = 50;    // تردد الخرج المشترك للـ 3-Phas
 int  PhaseDirection = 1;     // اتجاه تتابع الفازات (1 = A-B-C, -1 = A-C-B)
 int  SoftStartSec   = 2;     // زمن الإقلاع التدريجي بالثواني (0 .. 10 s)
 int  BrakingSec     = 2;     // زمن الإيقاف التدريجي بالثواني (0 .. 10 s)
-bool VfModeEnabled  = false; // تفعيل ثبات نسبة الجهد للتردد V/f (true / false)
+bool VfModeEnabled     = false; // تفعيل ثبات نسبة الجهد للتردد V/f (true / false)
+bool SquareChopEnabled = false; // true = إدخال تأثير Mod و Fsw في السكوير، false = Pure Square
 
 char RampStateText[16] = "IDLE"; // نص حالة التدريج الحالية من 3Ph
 int  RampPercent       = 0;      // نسبة التدريج الحالية (0 .. 100 %)
@@ -366,7 +367,8 @@ void loadSettingsFromEeprom() {
   PhaseDirection = (SettingsPrefs.getInt("dir", 1) == -1) ? -1 : 1;
   SoftStartSec   = constrain(SettingsPrefs.getInt("sstart", 2), 0, 10);
   BrakingSec     = constrain(SettingsPrefs.getInt("brake", 2), 0, 10);
-  VfModeEnabled  = SettingsPrefs.getBool("vfmode", false);
+  VfModeEnabled     = SettingsPrefs.getBool("vfmode", false);
+  SquareChopEnabled = SettingsPrefs.getBool("sqchop", false);
 
   Active1PhMode  = (SinglePhaseSubMode)constrain(SettingsPrefs.getInt("mode1ph", (int)MOD_1PH_NONE), 0, 3);
   SinglePhMask   = (uint8_t)constrain(SettingsPrefs.getInt("mask1ph", 3), 0, 7);
@@ -401,6 +403,7 @@ void saveSettingsToEeprom() {
   SettingsPrefs.putInt("sstart", SoftStartSec);
   SettingsPrefs.putInt("brake", BrakingSec);
   SettingsPrefs.putBool("vfmode", VfModeEnabled);
+  SettingsPrefs.putBool("sqchop", SquareChopEnabled);
 
   SettingsPrefs.putInt("mode1ph", (int)Active1PhMode);
   SettingsPrefs.putInt("mask1ph", (int)SinglePhMask);
@@ -448,6 +451,7 @@ void resetSettingsToDefault() {
   SoftStartSec       = 2;
   BrakingSec         = 2;
   VfModeEnabled      = false;
+  SquareChopEnabled  = false;
   Running3Ph         = false;
   Running1Ph         = false;
 
@@ -518,9 +522,9 @@ void sendControlPacket(int ConfigIdx) {
   int ModVal   = (ConfigIdx >= 0 && ConfigIdx < 4) ? ThreePhConfigs[ConfigIdx].ModIndex : 0;
   long FreqVal = (ConfigIdx >= 0 && ConfigIdx < 4) ? ThreePhConfigs[ConfigIdx].SwitchFreqHz : 0;
 
-  char Packet[64];
-  snprintf(Packet, sizeof(Packet), "CTRL,RUN=%d,MODE=%d,MOD=%d,FREQ=%ld",
-           Running3Ph ? 1 : 0, (int)Active3PhMode, ModVal, FreqVal);
+  char Packet[80];
+  snprintf(Packet, sizeof(Packet), "CTRL,RUN=%d,MODE=%d,MOD=%d,FREQ=%ld,CHOP=%d",
+           Running3Ph ? 1 : 0, (int)Active3PhMode, ModVal, FreqVal, SquareChopEnabled ? 1 : 0);
 
   Serial2.println(Packet);
   Serial.println(Packet);
@@ -531,9 +535,9 @@ void send1PhControlPacket(int ConfigIdx) {
   int ModVal   = (ConfigIdx >= 0 && ConfigIdx < 3) ? SinglePhConfigs[ConfigIdx].ModIndex : 0;
   long FreqVal = (ConfigIdx >= 0 && ConfigIdx < 3) ? SinglePhConfigs[ConfigIdx].SwitchFreqHz : 0;
 
-  char Packet[64];
-  snprintf(Packet, sizeof(Packet), "1PH,RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
-           Running1Ph ? 1 : 0, (int)Active1PhMode, (int)SinglePhMask, ModVal, FreqVal);
+  char Packet[80];
+  snprintf(Packet, sizeof(Packet), "1PH,RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld,CHOP=%d",
+           Running1Ph ? 1 : 0, (int)Active1PhMode, (int)SinglePhMask, ModVal, FreqVal, SquareChopEnabled ? 1 : 0);
 
   Serial2.println(Packet);
   Serial.println(Packet);
@@ -1732,6 +1736,18 @@ void drawModWaveform(int ModeIdx) {
   TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
   TftDisplay.drawString("Expected Phase Output (Van)", MOD_PLOT_X + 12, MOD_PLOT_Y + 6, 2);
 
+  // زرار تفعيل/إلغاء تأثير Mod و Fsw في صفحات الـ Square فقط
+  if (ModeIdx == 2 || ModeIdx == 3 || ModeIdx == 6) {
+    uint16_t BtnBg = SquareChopEnabled ? THEME_BTN_GREEN : THEME_MUTED_BLUE;
+    uint16_t BtnBd = SquareChopEnabled ? THEME_BTN_BORDER : THEME_SKY_BLUE;
+    const char* BtnTxt = SquareChopEnabled ? "PWM: ON" : "PWM: OFF";
+    TftDisplay.fillRoundRect(350, 58, 108, 22, 8, BtnBg);
+    TftDisplay.drawRoundRect(350, 58, 108, 22, 8, BtnBd);
+    TftDisplay.setTextDatum(MC_DATUM);
+    TftDisplay.setTextColor(THEME_WHITE, BtnBg);
+    TftDisplay.drawString(BtnTxt, 350 + 54, 58 + 11, 2);
+  }
+
   ThreePhaseConfig& Cfg = getModConfig(ModeIdx);
   float ModRatio = Cfg.ModIndex / 100.0f;
   // كثافة النبضات المرسومة تتغير بصرياً مع تردد التبديل (100Hz .. 60kHz)
@@ -1774,12 +1790,16 @@ void drawModWaveform(int ModeIdx) {
         NormOut = (-Ref >= Tri) ? -0.90f : 0.0f;
       }
     } else if (ModeIdx == 6) {
-      // 1Ph Square: موجة مربعة 180 درجة مقطعة بالـ PWM
+      // 1Ph Square: Pure أو مقطعة بالـ PWM حسب SquareChopEnabled
       float Env = (sinf(PhaseRad) >= 0.0f) ? 0.85f : -0.85f;
-      float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-      NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      if (SquareChopEnabled) {
+        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      } else {
+        NormOut = Env;
+      }
     } else if (ModeIdx == 2) {
-      // Square 180: موجة سداسية الخطوات (±Vdc/3, ±2Vdc/3) مقطعة بالـ PWM حسب ModRatio و CarrierCycles
+      // Square 180: Pure أو مقطعة بالـ PWM حسب SquareChopEnabled
       float Deg = (360.0f * Px) / (float)InnerW;
       float Env = 0.0f;
       if      (Deg < 60.0f)  Env =  0.45f;
@@ -1788,18 +1808,26 @@ void drawModWaveform(int ModeIdx) {
       else if (Deg < 240.0f) Env = -0.45f;
       else if (Deg < 300.0f) Env = -0.90f;
       else                   Env = -0.45f;
-      float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-      NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      if (SquareChopEnabled) {
+        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      } else {
+        NormOut = Env;
+      }
     } else {
-      // Square 120: توصيل 120 درجة مع فترة صفرية 60 درجة مقطعة بالـ PWM حسب ModRatio و CarrierCycles
+      // Square 120: توصيل 120 درجة مع فترة صفرية 60 درجة (Pure أو مقطعة بالـ PWM)
       float Deg = (360.0f * Px) / (float)InnerW;
       float Env = 0.0f;
       if      (Deg < 120.0f) Env =  0.85f;
       else if (Deg < 180.0f) Env =  0.0f;
       else if (Deg < 300.0f) Env = -0.85f;
       else                   Env =  0.0f;
-      float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-      NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      if (SquareChopEnabled) {
+        float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+        NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+      } else {
+        NormOut = Env;
+      }
     }
 
     int CurX = InnerX + Px;
@@ -2908,6 +2936,24 @@ void loop() {
             navigateTo(PAGE_TEAM);
             return;
           }
+        }
+
+        // 3B. زرار تفعيل/إلغاء تأثير Mod و Fsw في صفحات الـ Square
+        if ((ActiveModIdx == 2 || ActiveModIdx == 3 || ActiveModIdx == 6) &&
+            TouchX >= 336 && TouchX <= 466 && TouchY >= 50 && TouchY <= 86) {
+          SquareChopEnabled = !SquareChopEnabled;
+          markSettingsDirty();
+          if (ActiveModIdx <= 3) {
+            if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1) && !Running1Ph) {
+              sendControlPacket(ActiveModIdx);
+            }
+          } else {
+            if (Active1PhMode == (SinglePhaseSubMode)(ActiveModIdx - 3) && !Running3Ph) {
+              send1PhControlPacket(ActiveModIdx - 4);
+            }
+          }
+          drawModWaveform(ActiveModIdx);
+          return;
         }
 
         // 4. فحص السلايدرز داخل صفحات المودات (3Ph و 1Ph)

@@ -102,6 +102,7 @@ enum InverterRampState {
 int               SoftStartSec     = 2;     // زمن الإقلاع التدريجي بالثواني (0 .. 10 s)
 int               BrakingSec       = 2;     // زمن الإيقاف التدريجي بالثواني (0 .. 10 s)
 bool              VfModeEnabled    = false; // تفعيل ثبات نسبة الجهد للتردد V/f (true / false)
+bool              SquareChopEnabled = false; // true = PWM-chopped (Mod+Fsw), false = Pure Square
 float             RampGain         = 0.0f;  // معامل التدريج الحالي (0.00 .. 1.00)
 InverterRampState RampState        = RAMP_IDLE; // حالة التدريج الحالية
 int               PendingDirection = 1;     // الاتجاه المطلوب بعد التوقف التدريجي (1 / -1)
@@ -320,6 +321,7 @@ void printStatus() {
   Serial.print("Switching Freq   : "); Serial.print(SwitchingFreq); Serial.println(" Hz (Fsw)");
   Serial.print("Modulation Index : "); Serial.print(ModIndex * 100.0f, 0); Serial.println(" %");
   Serial.print("V/f Mode         : "); Serial.println(VfModeEnabled ? "ON" : "OFF");
+  Serial.print("Square PWM Chop  : "); Serial.println(SquareChopEnabled ? "ON (Mod+Fsw, max 95%)" : "OFF (Pure Square)");
   Serial.print("SoftStart/Brake  : "); Serial.print(SoftStartSec); Serial.print(" s / "); Serial.print(BrakingSec); Serial.println(" s");
   Serial.print("Deadtime         : "); Serial.print(DeadtimeVal * 100); Serial.println(" ns");
   Serial.print("Direction        : "); Serial.println(Direction == 1 ? "FORWARD (A-B-C)" : "REVERSE (A-C-B)");
@@ -491,9 +493,14 @@ void handleUart2Line(const char* Line) {
     int  ModeVal = 0;                   // 0..4
     int  ModVal  = 0;                   // 0..100 (%)
     long FreqVal = 0;                   // 100..60000 (Hz)
+    int  ChopVal = SquareChopEnabled ? 1 : 0;
 
-    if (sscanf(Line + 5, "RUN=%d,MODE=%d,MOD=%d,FREQ=%ld",
-               &RunVal, &ModeVal, &ModVal, &FreqVal) == 4) {
+    int Parsed = sscanf(Line + 5, "RUN=%d,MODE=%d,MOD=%d,FREQ=%ld,CHOP=%d",
+                        &RunVal, &ModeVal, &ModVal, &FreqVal, &ChopVal);
+    if (Parsed >= 4) {
+      if (Parsed == 5) {
+        SquareChopEnabled = (ChopVal != 0);
+      }
       HasUartRx = true;
       LastUartRxTime = millis();
       if (ActiveControl != CTRL_UART2) {
@@ -547,9 +554,14 @@ void handleUart2Line(const char* Line) {
     int  MaskVal = 0;
     int  ModVal  = 0;
     long FreqVal = 0;
+    int  ChopVal = SquareChopEnabled ? 1 : 0;
 
-    if (sscanf(Line + 4, "RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld",
-               &RunVal, &ModeVal, &MaskVal, &ModVal, &FreqVal) == 5) {
+    int Parsed = sscanf(Line + 4, "RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld,CHOP=%d",
+                        &RunVal, &ModeVal, &MaskVal, &ModVal, &FreqVal, &ChopVal);
+    if (Parsed >= 5) {
+      if (Parsed == 6) {
+        SquareChopEnabled = (ChopVal != 0);
+      }
       HasUartRx = true;
       LastUartRxTime = millis();
       if (ActiveControl != CTRL_UART2) {
@@ -966,14 +978,24 @@ void loop() {
             *Duties[Leg1]  = 50.0f + (50.0f * EffectiveMod * SinVal);
           }
         } else {
-          // Single-Phase Square Wave (180 deg, PWM-chopped)
-          float DutyHigh = 50.0f + (50.0f * EffectiveMod);
-          float DutyLow  = 50.0f - (50.0f * EffectiveMod);
-          *Actives[Leg1] = true;
-          *Duties[Leg1]  = (SinVal >= 0.0f) ? DutyHigh : DutyLow;
-          if (Leg2 >= 0) {
-            *Actives[Leg2] = true;
-            *Duties[Leg2]  = (SinVal >= 0.0f) ? DutyLow : DutyHigh;
+          // Single-Phase Square Wave (Pure أو PWM-chopped مع حد أقصى 95% لحماية الـ Bootstrap)
+          if (SquareChopEnabled) {
+            float ChopMod  = min(EffectiveMod, 0.90f);
+            float DutyHigh = 50.0f + (50.0f * ChopMod);
+            float DutyLow  = 50.0f - (50.0f * ChopMod);
+            *Actives[Leg1] = true;
+            *Duties[Leg1]  = (SinVal >= 0.0f) ? DutyHigh : DutyLow;
+            if (Leg2 >= 0) {
+              *Actives[Leg2] = true;
+              *Duties[Leg2]  = (SinVal >= 0.0f) ? DutyLow : DutyHigh;
+            }
+          } else {
+            *Actives[Leg1] = true;
+            *Duties[Leg1]  = (SinVal >= 0.0f) ? 100.0f : 0.0f;
+            if (Leg2 >= 0) {
+              *Actives[Leg2] = true;
+              *Duties[Leg2]  = (SinVal >= 0.0f) ? 0.0f : 100.0f;
+            }
           }
         }
       }
@@ -1000,19 +1022,26 @@ void loop() {
       DutyC = constrain(50.0f + 50.0f * (Vc + VOffset), 0.0f, 100.0f);
 
     } else if (CurrentMode == MODE_SQUARE) {
-      // Square Wave (180-degree conduction, PWM-chopped via EffectiveMod)
-      float DutyHigh = 50.0f + (50.0f * EffectiveMod);
-      float DutyLow  = 50.0f - (50.0f * EffectiveMod);
-      DutyA = (sin(AngA) >= 0.0f) ? DutyHigh : DutyLow;
-      DutyB = (sin(AngB) >= 0.0f) ? DutyHigh : DutyLow;
-      DutyC = (sin(AngC) >= 0.0f) ? DutyHigh : DutyLow;
+      // Square Wave (180-deg): Pure (بدون Fsw/Mod) أو PWM-chopped (مع حد أقصى 95% / أدنى 5% للـ Bootstrap)
+      if (SquareChopEnabled) {
+        float ChopMod  = min(EffectiveMod, 0.90f);
+        float DutyHigh = 50.0f + (50.0f * ChopMod);
+        float DutyLow  = 50.0f - (50.0f * ChopMod);
+        DutyA = (sin(AngA) >= 0.0f) ? DutyHigh : DutyLow;
+        DutyB = (sin(AngB) >= 0.0f) ? DutyHigh : DutyLow;
+        DutyC = (sin(AngC) >= 0.0f) ? DutyHigh : DutyLow;
+      } else {
+        DutyA = (sin(AngA) >= 0.0f) ? 100.0f : 0.0f;
+        DutyB = (sin(AngB) >= 0.0f) ? 100.0f : 0.0f;
+        DutyC = (sin(AngC) >= 0.0f) ? 100.0f : 0.0f;
+      }
 
     } else {
-      // Square Wave (120-degree conduction with 60-deg floating intervals, PWM-chopped via EffectiveMod)
+      // Square Wave (120-deg): Pure (100%) أو PWM-chopped (مع حد أقصى 95% للـ Bootstrap)
       float  Angles[3]  = { wrapAngle2Pi(AngA), wrapAngle2Pi(AngB), wrapAngle2Pi(AngC) };
       float* Duties[3]  = { &DutyA, &DutyB, &DutyC };
       bool*  Actives[3] = { &ActiveA, &ActiveB, &ActiveC };
-      float  ActiveDuty = 100.0f * EffectiveMod;
+      float  ActiveDuty = SquareChopEnabled ? min(100.0f * EffectiveMod, 95.0f) : 100.0f;
 
       for (int Index = 0; Index < 3; Index++) {
         if (Angles[Index] < (2.0f * PI / 3.0f)) {
