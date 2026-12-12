@@ -12,6 +12,7 @@
 #include "mohanad_img.h"  // ملف صورة Mohanad The King (300x216)
 #include "team_img.h"     // ملف صورة التيم (350x196)
 #include "web_ui.h"
+#include "esp32/rom/miniz.h"
 
 // =========================================================
 // 1. تعريف أطراف التاتش على قناة HSPI (محفوظة)
@@ -176,7 +177,7 @@ SinglePhaseSubMode Active1PhMode = MOD_1PH_NONE; // مود الـ 1-Phase الف
 uint8_t            SinglePhMask  = 0x03;         // قناع الفازات المختارة في 1-Phase (bit0=A, bit1=B, bit2=C)
 bool               Running3Ph    = false;        // حالة تشغيل وضع الـ 3-Phase
 bool               Running1Ph    = false;        // حالة تشغيل وضع الـ 1-Phase
-int               ForceStart    = 1;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
+int               ForceStart    = 0;            // للتجربة: لو 1 يعمل Start بدون شروط الأمان
 bool              ToastActive   = false;        // حالة ظهور رسالة الخطأ العائمة
 unsigned long     ToastExpireMs = 0;            // وقت اختفاء رسالة الخطأ العائمة (ms)
 
@@ -285,6 +286,63 @@ void updateSettingRampStatus();
 void sendAdvSettingPacket();
 void broadcastWebState();
 void setupWebServer();
+
+// فك ضغط الصور المضغوطة lossless (zlib) عبر ROM miniz بدون زيادة دائمة في الرام
+static void streamZlibRgb565(const uint8_t* CompData, size_t CompLen, int W, int H,
+                             void (*OnRow)(int RowY, const uint16_t* Row, int Width, void* Ctx), void* Ctx) {
+  tinfl_decompressor* Dec = (tinfl_decompressor*)malloc(sizeof(tinfl_decompressor));
+  uint8_t* Dict = (uint8_t*)malloc(TINFL_LZ_DICT_SIZE);
+  if (!Dec || !Dict) {
+    if (Dec) free(Dec);
+    if (Dict) free(Dict);
+    return;
+  }
+  tinfl_init(Dec);
+
+  const uint8_t* InPtr = CompData;
+  size_t InLeft = CompLen;
+  size_t DictOfs = 0;
+
+  uint8_t RowBuf[360 * 2];
+  size_t RowBytes = (size_t)W * 2;
+  size_t RowPos = 0;
+  int RowY = 0;
+
+  for (;;) {
+    size_t InBytes = InLeft;
+    size_t OutBytes = TINFL_LZ_DICT_SIZE - DictOfs;
+    tinfl_status Status = tinfl_decompress(
+        Dec, InPtr, &InBytes, Dict, Dict + DictOfs, &OutBytes,
+        TINFL_FLAG_PARSE_ZLIB_HEADER | (InBytes < InLeft ? TINFL_FLAG_HAS_MORE_INPUT : 0));
+
+    InPtr += InBytes;
+    InLeft -= InBytes;
+
+    for (size_t I = 0; I < OutBytes && RowY < H; I++) {
+      RowBuf[RowPos++] = Dict[DictOfs + I];
+      if (RowPos == RowBytes) {
+        OnRow(RowY++, (const uint16_t*)RowBuf, W, Ctx);
+        RowPos = 0;
+      }
+    }
+
+    DictOfs = (DictOfs + OutBytes) & (TINFL_LZ_DICT_SIZE - 1);
+    if (Status <= TINFL_STATUS_DONE || RowY >= H) break;
+  }
+
+  free(Dict);
+  free(Dec);
+}
+
+static void tftRowCallback(int RowY, const uint16_t* Row, int Width, void* Ctx) {
+  int* P = (int*)Ctx;
+  TftDisplay.pushImage(P[0], P[1] + RowY, Width, 1, (uint16_t*)Row);
+}
+
+static void pushCompressedImage(int X, int Y, int W, int H, const uint8_t* ZData, size_t ZLen) {
+  int Ctx[2] = { X, Y };
+  streamZlibRgb565(ZData, ZLen, W, H, tftRowCallback, Ctx);
+}
 
 WebServer        webServer(80);
 DNSServer        dnsServer;
@@ -1267,11 +1325,11 @@ void showWelcomeScreen() {
   int FrameH = 300;
 
   TftDisplay.drawRoundRect(ImgX - 2, ImgY - 2, FrameW + 4, FrameH + 4, 8, THEME_SKY_BLUE);
-  TftDisplay.pushImage(ImgX, ImgY, Ga3fr_width, Ga3fr_height, Ga3fr);
+  pushCompressedImage(ImgX, ImgY, Ga3fr_width, Ga3fr_height, Ga3fr_z, Ga3fr_z_len);
 
   TftDisplay.drawFastVLine(326, 15, 290, THEME_PANEL_BLUE);
 
-  TftDisplay.pushImage(TITLE_IMG_X, TITLE_IMG_Y, arabic_title_width, arabic_title_height, arabic_title);
+  pushCompressedImage(TITLE_IMG_X, TITLE_IMG_Y, arabic_title_width, arabic_title_height, arabic_title_z, arabic_title_z_len);
 
   TftDisplay.setSwapBytes(false); // إعادة الوضع الطبيعي للرسم والنصوص
 
@@ -1544,7 +1602,7 @@ void drawSurprisePage() {
   int ImgH = mohanad_height;
   TftDisplay.drawRoundRect(ImgX - 2, ImgY - 2, ImgW + 4, ImgH + 4, 8, THEME_GOLD);
   TftDisplay.setSwapBytes(true);
-  TftDisplay.pushImage(ImgX, ImgY, mohanad_width, mohanad_height, mohanad_img);
+  pushCompressedImage(ImgX, ImgY, mohanad_width, mohanad_height, mohanad_img_z, mohanad_img_z_len);
   TftDisplay.setSwapBytes(false);
 }
 
@@ -1587,7 +1645,7 @@ void drawMeetTeamPage() {
   int ImgH = team_height;
   TftDisplay.drawRoundRect(ImgX - 2, ImgY - 2, ImgW + 4, ImgH + 4, 8, THEME_GOLD);
   TftDisplay.setSwapBytes(true);
-  TftDisplay.pushImage(ImgX, ImgY, team_width, team_height, team_img);
+  pushCompressedImage(ImgX, ImgY, team_width, team_height, team_img_z, team_img_z_len);
   TftDisplay.setSwapBytes(false);
 
   TeamPairIdx      = 0;
@@ -2350,7 +2408,13 @@ void broadcastWebState() {
   webSocket.broadcastTXT(JsonBuf);
 }
 
-void sendBmpImage(const uint16_t* Data, int W, int H) {
+static void bmpRowCallback(int RowY, const uint16_t* Row, int Width, void* Ctx) {
+  (void)RowY;
+  WiFiClient* Client = (WiFiClient*)Ctx;
+  Client->write((const uint8_t*)Row, (size_t)Width * 2);
+}
+
+void sendBmpImage(const uint8_t* ZData, size_t ZLen, int W, int H) {
   uint32_t RowBytes = (uint32_t)W * 2;
   uint32_t ImgSize  = RowBytes * (uint32_t)H;
   uint32_t FileSize = 66 + ImgSize;
@@ -2381,13 +2445,7 @@ void sendBmpImage(const uint16_t* Data, int W, int H) {
   WiFiClient Client = webServer.client();
   Client.write(Hdr, 66);
 
-  uint16_t LineBuf[360];
-  for (int y = 0; y < H; y++) {
-    for (int x = 0; x < W; x++) {
-      LineBuf[x] = pgm_read_word(&Data[y * W + x]);
-    }
-    Client.write((const uint8_t*)LineBuf, RowBytes);
-  }
+  streamZlibRgb565(ZData, ZLen, W, H, bmpRowCallback, &Client);
 }
 
 void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
@@ -2619,16 +2677,16 @@ void setupWebServer() {
   webServer.on("/fwlink", HTTP_GET, servePortal);
   webServer.onNotFound(servePortal);
   webServer.on("/img/ga3fr.bmp", HTTP_GET, []() {
-    sendBmpImage(Ga3fr, Ga3fr_width, Ga3fr_height);
+    sendBmpImage(Ga3fr_z, Ga3fr_z_len, Ga3fr_width, Ga3fr_height);
   });
   webServer.on("/img/title.bmp", HTTP_GET, []() {
-    sendBmpImage(arabic_title, arabic_title_width, arabic_title_height);
+    sendBmpImage(arabic_title_z, arabic_title_z_len, arabic_title_width, arabic_title_height);
   });
   webServer.on("/img/mohanad.bmp", HTTP_GET, []() {
-    sendBmpImage(mohanad_img, mohanad_width, mohanad_height);
+    sendBmpImage(mohanad_img_z, mohanad_img_z_len, mohanad_width, mohanad_height);
   });
   webServer.on("/img/team.bmp", HTTP_GET, []() {
-    sendBmpImage(team_img, team_width, team_height);
+    sendBmpImage(team_img_z, team_img_z_len, team_width, team_height);
   });
 
   webServer.begin();
