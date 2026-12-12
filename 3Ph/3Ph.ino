@@ -38,8 +38,10 @@ const int PIN_I2C_SCL = 22;
 Adafruit_INA219 Ina219;
 bool Ina219Ready = false;
 
-// معامل تكبير مجزئ الجهد: (RH + RL) / RL = (100k + 10k) / 10k = 11.0
-const float VOLTAGE_DIVIDER_RATIO = (100.0f + 10.0f) / 10.0f;
+// معامل تكبير مجزئ الجهد الاسمي: (RH + RL) / RL = (100k + 10k) / 10k = 11.0
+// معامل المعايرة الفعلي (Actual/Measure: 10.84/6.13 ≈ 1.768, 6.30/3.60 ≈ 1.750)
+const float VOLTAGE_CAL_FACTOR    = 1.759f;
+const float VOLTAGE_DIVIDER_RATIO = ((100.0f + 10.0f) / 10.0f) * VOLTAGE_CAL_FACTOR;
 
 // =========================================================
 // 2. متغيرات القياسات وحساب الـ RMS
