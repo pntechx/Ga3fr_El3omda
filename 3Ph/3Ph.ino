@@ -282,14 +282,33 @@ void printStatus() {
   if (ActiveControl == CTRL_UART2) Serial.println("UART2 (TFT Screen)");
   else Serial.println(ForceUsbMode ? "USB (PC - Forced)" : "USB (PC - Auto Fallback)");
   Serial.print("State            : "); Serial.println(IsRunning ? "RUNNING" : "STOPPED");
+  Serial.print("Topology         : ");
+  if (IsSinglePhase) {
+    Serial.print("SINGLE PHASE (Mask: ");
+    Serial.print((SinglePhMask & 0x01) ? "A" : "-");
+    Serial.print((SinglePhMask & 0x02) ? "B" : "-");
+    Serial.print((SinglePhMask & 0x04) ? "C" : "-");
+    Serial.println(")");
+  } else {
+    Serial.println("3-PHASE");
+  }
   Serial.print("Modulation Mode  : ");
-  if (CurrentMode == MODE_SPWM)        Serial.println("SPWM");
-  else if (CurrentMode == MODE_SVPWM)  Serial.println("SVPWM (Space Vector)");
-  else if (CurrentMode == MODE_SQUARE) Serial.println("SQUARE WAVE (180 deg)");
-  else                                 Serial.println("SQUARE WAVE (120 deg)");
+  if (IsSinglePhase) {
+    if (SinglePhMode == 1)      Serial.println("1PH SPWM (Bipolar)");
+    else if (SinglePhMode == 2) Serial.println("1PH UNIPOLAR SPWM");
+    else if (SinglePhMode == 3) Serial.println("1PH SQUARE WAVE");
+    else                        Serial.println("NONE");
+  } else {
+    if (CurrentMode == MODE_SPWM)        Serial.println("SPWM");
+    else if (CurrentMode == MODE_SVPWM)  Serial.println("SVPWM (Space Vector)");
+    else if (CurrentMode == MODE_SQUARE) Serial.println("SQUARE WAVE (180 deg)");
+    else                                 Serial.println("SQUARE WAVE (120 deg)");
+  }
   Serial.print("Output Frequency : "); Serial.print(OutputFreq, 1); Serial.println(" Hz");
+  Serial.print("Switching Freq   : "); Serial.print(SwitchingFreq); Serial.println(" Hz (Fsw)");
   Serial.print("Modulation Index : "); Serial.print(ModIndex * 100.0f, 0); Serial.println(" %");
-  Serial.print("Switching Freq   : "); Serial.print(SwitchingFreq); Serial.println(" Hz");
+  Serial.print("V/f Mode         : "); Serial.println(VfModeEnabled ? "ON" : "OFF");
+  Serial.print("SoftStart/Brake  : "); Serial.print(SoftStartSec); Serial.print(" s / "); Serial.print(BrakingSec); Serial.println(" s");
   Serial.print("Deadtime         : "); Serial.print(DeadtimeVal * 100); Serial.println(" ns");
   Serial.print("Direction        : "); Serial.println(Direction == 1 ? "FORWARD (A-B-C)" : "REVERSE (A-C-B)");
   Serial.println("-------------------------------------------------");
@@ -335,15 +354,19 @@ void processCommand(String Cmd) {
   if (LowerCmd == "spwm" || LowerCmd == "s") {
     CurrentMode = MODE_SPWM;
     Serial.println("[CMD] Mode -> SPWM");
+    printStatus();
   } else if (LowerCmd == "svpwm" || LowerCmd == "v") {
     CurrentMode = MODE_SVPWM;
     Serial.println("[CMD] Mode -> SVPWM (Space Vector Modulation)");
+    printStatus();
   } else if (LowerCmd == "sq180" || LowerCmd == "q") {
     CurrentMode = MODE_SQUARE;
     Serial.println("[CMD] Mode -> SQUARE WAVE (180 deg)");
+    printStatus();
   } else if (LowerCmd == "sq120" || LowerCmd == "w") {
     CurrentMode = MODE_SQUARE_120;
     Serial.println("[CMD] Mode -> SQUARE WAVE (120 deg)");
+    printStatus();
   } else if (LowerCmd == "off" || LowerCmd == "stop" || LowerCmd == "x") {
     stopInverter();
   } else if (LowerCmd == "on" || LowerCmd == "start" || LowerCmd == "o") {
@@ -464,6 +487,7 @@ void handleUart2Line(const char* Line) {
       if (ActiveControl != CTRL_UART2) {
         switchToUart2Control("UART2 CTRL received -> Switched to TFT Control.");
       }
+      bool ModeChanged = IsSinglePhase || (Active3PhMode != ModeVal);
       IsSinglePhase = false;
       Active3PhMode = ModeVal;
 
@@ -495,6 +519,11 @@ void handleUart2Line(const char* Line) {
         requestStopInverter();
       }
 
+      if (ModeChanged) {
+        Serial.println("\n[MODE CHANGE - UART2 3PH]");
+        printStatus();
+      }
+
       Serial2.println("ACK");
     }
     return;
@@ -515,8 +544,10 @@ void handleUart2Line(const char* Line) {
         switchToUart2Control("UART2 1PH received -> Switched to TFT Control.");
       }
 
+      int  NewSingleMode = constrain(ModeVal, 0, 3);
+      bool ModeChanged   = (!IsSinglePhase) || (SinglePhMode != NewSingleMode);
       IsSinglePhase = true;
-      SinglePhMode  = constrain(ModeVal, 0, 3);
+      SinglePhMode  = NewSingleMode;
       SinglePhMask  = (uint8_t)constrain(MaskVal, 0, 7);
 
       if (ModVal >= 0 && ModVal <= 100) {
@@ -534,6 +565,11 @@ void handleUart2Line(const char* Line) {
         if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
       } else {
         requestStopInverter();
+      }
+
+      if (ModeChanged) {
+        Serial.println("\n[MODE CHANGE - UART2 1PH]");
+        printStatus();
       }
 
       Serial2.println("ACK");
@@ -584,8 +620,10 @@ void handleUart2Line(const char* Line) {
         switchToUart2Control("UART2 1PH received -> Switched to TFT Control.");
       }
 
+      int  NewSingleMode = constrain(ModeVal, 0, 3);
+      bool ModeChanged   = (!IsSinglePhase) || (SinglePhMode != NewSingleMode);
       IsSinglePhase = true;
-      SinglePhMode  = constrain(ModeVal, 0, 3);
+      SinglePhMode  = NewSingleMode;
       SinglePhMask  = (uint8_t)constrain(MaskVal, 0, 7);
 
       if (ModVal >= 0 && ModVal <= 100) {
@@ -603,6 +641,11 @@ void handleUart2Line(const char* Line) {
         if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
       } else {
         requestStopInverter();
+      }
+
+      if (ModeChanged) {
+        Serial.println("\n[MODE CHANGE - UART2 1PH]");
+        printStatus();
       }
 
       Serial2.println("ACK");
