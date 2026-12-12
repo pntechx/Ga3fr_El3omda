@@ -40,8 +40,10 @@ bool Ina219Ready = false;
 
 // معامل تكبير مجزئ الجهد: (RH + RL) / RL = (100k + 10k) / 10k = 11.0
 const float VOLTAGE_DIVIDER_RATIO = (100.0f + 10.0f) / 10.0f;
-// معامل معايرة القياس لمطابقة الأفوميتر (Actual/Measure: Vab=10.84/6.13=1.768, Van=6.30/3.60=1.750)
+// معامل معايرة القياس الأساسي (الذي أُخذت به قراءات المعايرة)
 const float VOLTAGE_CAL_FACTOR    = 1.759f;
+const float INV_SQRT3             = 0.57735027f; // 1 / sqrt(3)
+const float MEAS_EMA_ALPHA        = 0.25f;       // معامل تنعيم EMA لتثبيت القراءة ومنع التذبذب
 
 // =========================================================
 // 2. متغيرات القياسات وحساب الـ RMS
@@ -711,19 +713,52 @@ void updateStatusLed() {
 // =========================================================
 void sampleVoltages() {
   const float VoltScale = VOLTAGE_DIVIDER_RATIO * VOLTAGE_CAL_FACTOR;
-  float VaInst  = (analogReadMilliVolts(PIN_ADC_VA) / 1000.0f) * VoltScale;
-  float VbInst  = (analogReadMilliVolts(PIN_ADC_VB) / 1000.0f) * VoltScale;
-  float VnInst  = (analogReadMilliVolts(PIN_ADC_VN) / 1000.0f) * VoltScale;
+  // أخذ 4 عينات سريعة متتالية في كل Tick لمضاعفة عدد العينات (4x) وتقليل ضوضاء حواف الـ PWM
+  for (int i = 0; i < 4; i++) {
+    float VaInst  = (analogReadMilliVolts(PIN_ADC_VA) / 1000.0f) * VoltScale;
+    float VbInst  = (analogReadMilliVolts(PIN_ADC_VB) / 1000.0f) * VoltScale;
+    float VnInst  = (analogReadMilliVolts(PIN_ADC_VN) / 1000.0f) * VoltScale;
 
-  float VabInst = VaInst - VbInst;
-  float VanInst = VaInst - VnInst;
+    float VabInst = VaInst - VbInst;
+    float VanInst = VaInst - VnInst;
 
-  SumSqVA  += (double)VaInst  * VaInst;
-  SumSqVB  += (double)VbInst  * VbInst;
-  SumSqVN  += (double)VnInst  * VnInst;
-  SumSqVAB += (double)VabInst * VabInst;
-  SumSqVAN += (double)VanInst * VanInst;
-  SampleCount++;
+    SumSqVA  += (double)VaInst  * VaInst;
+    SumSqVB  += (double)VbInst  * VbInst;
+    SumSqVN  += (double)VnInst  * VnInst;
+    SumSqVAB += (double)VabInst * VabInst;
+    SumSqVAN += (double)VanInst * VanInst;
+    SampleCount++;
+  }
+}
+
+void applyVoltageCalibration(float RawVab, float RawVan, float &OutVab, float &OutVan) {
+  if (!IsRunning || RawVab < 0.5f) {
+    OutVab = 0.0f;
+    OutVan = 0.0f;
+    return;
+  }
+
+  // معادلات المعايرة الخطية (Linear Regression) لكل مود بناءً على قياسات الأفوميتر
+  float Slope  = 1.420f;  // SVM & SPWM (R^2 = 0.9973)
+  float Offset = -2.427f;
+
+  if (!IsSinglePhase) {
+    if (CurrentMode == MODE_SQUARE) {
+      Slope  = 1.368f;    // Square 180 (R^2 = 0.9537)
+      Offset = -0.655f;
+    } else if (CurrentMode == MODE_SQUARE_120) {
+      Slope  = 0.936f;    // Square 120 (R^2 = 0.9761)
+      Offset = -0.021f;
+    }
+  }
+
+  OutVab = max(0.0f, (Slope * RawVab) + Offset);
+  if (!IsSinglePhase) {
+    // في 3-Phase المتزن: VAN = VAB / sqrt(3) أدق بكثير من بنة النيوترال المعرّضة للضوضاء
+    OutVan = OutVab * INV_SQRT3;
+  } else {
+    OutVan = max(0.0f, (Slope * RawVan) + Offset);
+  }
 }
 
 // =========================================================
@@ -849,8 +884,25 @@ void commsAndMeasTask(void* PvParameters) {
         SumSqVA = SumSqVB = SumSqVN = SumSqVAB = SumSqVAN = 0.0;
         SampleCount = 0;
 
-        VanVolt   = RmsVAN;
-        VabVolt   = RmsVAB;
+        static float FiltVab = 0.0f;
+        static float FiltVan = 0.0f;
+        float CalVab = 0.0f;
+        float CalVan = 0.0f;
+        applyVoltageCalibration(RmsVAB, RmsVAN, CalVab, CalVan);
+
+        if (!IsRunning || CalVab < 0.05f) {
+          FiltVab = 0.0f;
+          FiltVan = 0.0f;
+        } else if (FiltVab < 0.05f) {
+          FiltVab = CalVab;
+          FiltVan = CalVan;
+        } else {
+          FiltVab += MEAS_EMA_ALPHA * (CalVab - FiltVab);
+          FiltVan += MEAS_EMA_ALPHA * (CalVan - FiltVan);
+        }
+
+        VanVolt   = FiltVan;
+        VabVolt   = FiltVab;
         IdcAmpere = Ina219Ready ? (Ina219.getCurrent_mA() / 1000.0f) : 0.0f;
         sendMeasPacket();
 
