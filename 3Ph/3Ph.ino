@@ -38,10 +38,10 @@ const int PIN_I2C_SCL = 22;
 Adafruit_INA219 Ina219;
 bool Ina219Ready = false;
 
-// معامل تكبير مجزئ الجهد الاسمي: (RH + RL) / RL = (100k + 10k) / 10k = 11.0
-// معامل المعايرة الفعلي (Actual/Measure: 10.84/6.13 ≈ 1.768, 6.30/3.60 ≈ 1.750)
+// معامل تكبير مجزئ الجهد: (RH + RL) / RL = (100k + 10k) / 10k = 11.0
+const float VOLTAGE_DIVIDER_RATIO = (100.0f + 10.0f) / 10.0f;
+// معامل معايرة القياس لمطابقة الأفوميتر (Actual/Measure: Vab=10.84/6.13=1.768, Van=6.30/3.60=1.750)
 const float VOLTAGE_CAL_FACTOR    = 1.759f;
-const float VOLTAGE_DIVIDER_RATIO = ((100.0f + 10.0f) / 10.0f) * VOLTAGE_CAL_FACTOR;
 
 // =========================================================
 // 2. متغيرات القياسات وحساب الـ RMS
@@ -710,9 +710,10 @@ void updateStatusLed() {
 //    يقرأ الجهود اللحظية بين خرج الموسفت و GND ويجمع مربعاتها لحساب RMS
 // =========================================================
 void sampleVoltages() {
-  float VaInst  = (analogReadMilliVolts(PIN_ADC_VA) / 1000.0f) * VOLTAGE_DIVIDER_RATIO;
-  float VbInst  = (analogReadMilliVolts(PIN_ADC_VB) / 1000.0f) * VOLTAGE_DIVIDER_RATIO;
-  float VnInst  = (analogReadMilliVolts(PIN_ADC_VN) / 1000.0f) * VOLTAGE_DIVIDER_RATIO;
+  const float VoltScale = VOLTAGE_DIVIDER_RATIO * VOLTAGE_CAL_FACTOR;
+  float VaInst  = (analogReadMilliVolts(PIN_ADC_VA) / 1000.0f) * VoltScale;
+  float VbInst  = (analogReadMilliVolts(PIN_ADC_VB) / 1000.0f) * VoltScale;
+  float VnInst  = (analogReadMilliVolts(PIN_ADC_VN) / 1000.0f) * VoltScale;
 
   float VabInst = VaInst - VbInst;
   float VanInst = VaInst - VnInst;
