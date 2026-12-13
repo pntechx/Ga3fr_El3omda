@@ -50,6 +50,12 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
   .card-hdr{text-align:center;color:var(--sky);font-weight:800;font-size:clamp(15px,2vw,19px);border-bottom:1px solid var(--sky);padding-bottom:6px;margin-bottom:6px}
   .meas-val{text-align:center;font-size:clamp(22px,3vw,30px);font-weight:800;color:#fff;margin:6px 0}
   .meas-unit{text-align:center;font-size:12px;color:var(--cyan)}
+  .meas-rows{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;gap:4px}
+  .meas-row{display:flex;align-items:baseline;justify-content:space-between;padding:3px 2px}
+  .meas-row+.meas-row{border-top:1px solid rgba(56,189,248,.25);padding-top:6px}
+  .meas-lbl{color:var(--cyan);font-weight:700;font-size:clamp(13px,1.7vw,16px)}
+  .meas-rval{color:#fff;font-weight:800;font-size:clamp(18px,2.4vw,24px)}
+  .meas-runit{color:var(--cyan);font-size:12px;font-weight:700;margin-left:5px}
   .card-ctrl{display:flex;align-items:center;justify-content:space-between;padding:8px 4px}
   .toggle{width:84px;height:30px;border-radius:15px;background:var(--bg);border:1.5px solid var(--sky);position:relative;cursor:pointer;display:flex;align-items:center;padding:0 11px;font-size:12px;font-weight:800}
   .toggle.on{background:var(--green);border-color:#fff;justify-content:flex-start}
@@ -133,6 +139,9 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
     .card{padding:6px 8px;min-height:74px}
     .card-hdr{font-size:13px;padding-bottom:3px;margin-bottom:3px}
     .meas-val{font-size:20px;margin:2px 0}
+    .meas-rval{font-size:16px}
+    .meas-lbl{font-size:12px}
+    .meas-row+.meas-row{padding-top:3px}
     .card-ctrl{padding:4px 2px}
     .toggle{width:72px;height:26px;font-size:11px;padding:0 9px}
     .toggle::after{width:18px;height:18px;top:2.5px}
@@ -182,7 +191,7 @@ let S = {
   cfg3:[[80,10000],[80,10000],[100,1000],[100,1000]],
   cfg1:[[80,10000],[80,10000],[100,1000]],
   fout:50, dir:1, sstart:2, brake:2, vf:false, chop:false,
-  van:0, vab:0, idc:0, vac:0,
+  van:0, vab:0, idc:0, vac:0, pin:0, pout:0,
   uart:false, usb:false, err:false, ramp:'IDLE', pct:0, rev:false, force:0
 };
 let page='WELCOME', tab='MEAS', hist=[], hIdx=-1, teamIdx=0, toastT=null;
@@ -420,8 +429,14 @@ function render(){
       right = `<div class="grid2x2">
         <div class="card"><div class="card-hdr">V<sub>an</sub></div><div class="meas-val" id="vVan">${S.van.toFixed(2)}</div><div class="meas-unit">Volt</div></div>
         <div class="card"><div class="card-hdr">V<sub>ab</sub></div><div class="meas-val" id="vVab">${S.vab.toFixed(2)}</div><div class="meas-unit">Volt</div></div>
-        <div class="card"><div class="card-hdr">I<sub>dc</sub></div><div class="meas-val" id="vIdc">${S.idc.toFixed(2)}</div><div class="meas-unit">Ampere</div></div>
-        <div class="card"><div class="card-hdr">I<sub>ac</sub></div><div class="meas-val" id="vVac">${S.vac.toFixed(2)}</div><div class="meas-unit">Ampere</div></div>
+        <div class="card"><div class="card-hdr">I</div><div class="meas-rows">
+          <div class="meas-row"><span class="meas-lbl">I<sub>dc</sub></span><span><span class="meas-rval" id="vIdc">${S.idc.toFixed(2)}</span><span class="meas-runit">A</span></span></div>
+          <div class="meas-row"><span class="meas-lbl">I<sub>ac</sub></span><span><span class="meas-rval" id="vVac">${S.vac.toFixed(2)}</span><span class="meas-runit">A</span></span></div>
+        </div></div>
+        <div class="card"><div class="card-hdr">P</div><div class="meas-rows">
+          <div class="meas-row"><span class="meas-lbl">P<sub>in</sub></span><span><span class="meas-rval" id="vPin">${S.pin.toFixed(2)}</span><span class="meas-runit">W</span></span></div>
+          <div class="meas-row"><span class="meas-lbl">P<sub>out</sub></span><span><span class="meas-rval" id="vPout">${S.pout.toFixed(2)}</span><span class="meas-runit">W</span></span></div>
+        </div></div>
       </div>
       <div class="bottom-row"><div class="btn-green" onclick="navTo('SCOPE')">Oscilloscope</div></div>`;
     } else if(tab==='3PH'){
@@ -595,6 +610,8 @@ function updateUI(){
       document.getElementById('vVab').textContent=S.vab.toFixed(2);
       document.getElementById('vIdc').textContent=S.idc.toFixed(2);
       document.getElementById('vVac').textContent=S.vac.toFixed(2);
+      document.getElementById('vPin').textContent=S.pin.toFixed(2);
+      document.getElementById('vPout').textContent=S.pout.toFixed(2);
       return;
     }
   }

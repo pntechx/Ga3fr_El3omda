@@ -229,6 +229,8 @@ float VanVolt   = 0.0f; // جهد الفازة للنيوترال (V)
 float VabVolt   = 0.0f; // الجهد الخطي بين فازتين (V)
 float IdcAmpere = 0.0f; // تيار الدخل المستمر (A)
 float VacAmpere = 0.0f; // تيار الخرج المتردد (A)
+float PinWatt   = 0.0f; // قدرة الدخل المستمرة Pin = 18 * Idc (W)
+float PoutWatt  = 0.0f; // قدرة الخرج الفعالة Pout (W)
 
 // =========================================================
 // 7. الكائنات والمتغيرات العامة
@@ -270,6 +272,7 @@ void goForward();
 void drawMathSymbol(int CenterX, int CenterY, const char* MainChar, const char* SubText, uint16_t TextColor, uint16_t BgColor);
 void drawMeasureCards();
 void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* MainChar, const char* SubText, const char* Unit, float Value);
+void drawDualMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Title, const char* Label1, float Value1, const char* Label2, float Value2, const char* Unit);
 void drawThreePhaseCards();
 void drawThreePhaseCard(int CardX, int CardY, int CardW, int CardH, const char* Title, bool IsOn);
 void drawThreePhaseBottomButtons();
@@ -781,14 +784,23 @@ void handleUartLine(const char* Line) {
   }
 
   if (strncmp(Line, "MEAS,", 5) == 0) {
-    float Van = 0, Vab = 0, Idc = 0, Vac = 0;
-    if (sscanf(Line + 5, "%f,%f,%f,%f", &Van, &Vab, &Idc, &Vac) == 4) {
+    float Van = 0, Vab = 0, Idc = 0, Vac = 0, Pin = 0, Pout = 0;
+    int Parsed = sscanf(Line + 5, "%f,%f,%f,%f,%f,%f", &Van, &Vab, &Idc, &Vac, &Pin, &Pout);
+    if (Parsed >= 4) {
       HasUartRx = true;
       LastUartRxTime = millis();
       VanVolt   = Van;
       VabVolt   = Vab;
       IdcAmpere = Idc;
       VacAmpere = Vac;
+      if (Parsed >= 6) {
+        PinWatt  = Pin;
+        PoutWatt = Pout;
+      } else {
+        PinWatt = 18.0f * max(0.0f, Idc);
+        float MaxNet = 18.0f * max(0.0f, Idc - 0.16f);
+        PoutWatt = (Running3Ph || Running1Ph) ? constrain(1.7320508f * Vab * Vac * 0.95f, 0.0f, MaxNet) : 0.0f;
+      }
       updateMeasureValues();
       broadcastWebState();
     }
@@ -1088,6 +1100,41 @@ void drawMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Mai
   TftDisplay.drawString(Unit, CenterX, CardY + 84, 2);
 }
 
+void drawDualMeasureCard(int CardX, int CardY, int CardW, int CardH, const char* Title, const char* Label1, float Value1, const char* Label2, float Value2, const char* Unit) {
+  TftDisplay.fillRoundRect(CardX, CardY, CardW, CardH, 10, THEME_PANEL_BLUE);
+  TftDisplay.drawRoundRect(CardX, CardY, CardW, CardH, 10, THEME_SKY_BLUE);
+
+  int CenterX = CardX + (CardW / 2);
+
+  // عنوان الكارت في الهيدر (I أو P)
+  TftDisplay.setTextDatum(MC_DATUM);
+  TftDisplay.setTextColor(THEME_SKY_BLUE, THEME_PANEL_BLUE);
+  TftDisplay.drawString(Title, CenterX, CardY + 17, 4);
+
+  // خط فاصل تحت الهيدر وخط خفيف بين السطرين
+  TftDisplay.drawFastHLine(CardX + 12, CardY + 34, CardW - 24, THEME_SKY_BLUE);
+  TftDisplay.drawFastHLine(CardX + 12, CardY + 66, CardW - 24, THEME_MUTED_BLUE);
+
+  const char* Labels[2] = { Label1, Label2 };
+  float       Vals[2]   = { Value1, Value2 };
+  int         RowYs[2]  = { CardY + 50, CardY + 82 };
+  char        ValBuf[16];
+
+  for (int i = 0; i < 2; i++) {
+    TftDisplay.setTextDatum(ML_DATUM);
+    TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+    TftDisplay.drawString(Labels[i], CardX + 12, RowYs[i], 2);
+
+    TftDisplay.setTextDatum(MR_DATUM);
+    TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+    TftDisplay.drawString(Unit, CardX + CardW - 10, RowYs[i], 2);
+
+    dtostrf(Vals[i], 1, 2, ValBuf);
+    TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+    TftDisplay.drawString(ValBuf, CardX + CardW - 26, RowYs[i], 4);
+  }
+}
+
 void drawGreenActionButton(const char* Label) {
   TftDisplay.fillRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_GREEN);
   TftDisplay.drawRoundRect(SCOPE_BTN_X, SCOPE_BTN_Y, SCOPE_BTN_W, SCOPE_BTN_H, SCOPE_BTN_R, THEME_BTN_BORDER);
@@ -1103,10 +1150,10 @@ void drawMeasureCards() {
   int Row1Y = CONTENT_Y;
   int Row2Y = CONTENT_Y + MEAS_CARD_H + MEAS_CARD_GAP;
 
-  drawMeasureCard(Col1X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "an", "Volt",   VanVolt);
-  drawMeasureCard(Col2X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ab", "Volt",   VabVolt);
-  drawMeasureCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "dc", "Ampere", IdcAmpere);
-  drawMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "ac", "Ampere", VacAmpere);
+  drawMeasureCard(Col1X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "an", "Volt", VanVolt);
+  drawMeasureCard(Col2X, Row1Y, MEAS_CARD_W, MEAS_CARD_H, "V", "ab", "Volt", VabVolt);
+  drawDualMeasureCard(Col1X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "I", "Idc", IdcAmpere, "Iac", VacAmpere, "A");
+  drawDualMeasureCard(Col2X, Row2Y, MEAS_CARD_W, MEAS_CARD_H, "P", "Pin", PinWatt,   "Pout", PoutWatt, "W");
 
   drawGreenActionButton("Oscilloscope");
 }
@@ -1266,21 +1313,40 @@ void updateMeasureValues() {
     float Val;
   };
 
-  MeasureSlot Slots[4] = {
+  MeasureSlot VoltSlots[2] = {
     { Col1X, Row1Y, VanVolt },
-    { Col2X, Row1Y, VabVolt },
-    { Col1X, Row2Y, IdcAmpere },
-    { Col2X, Row2Y, VacAmpere }
+    { Col2X, Row1Y, VabVolt }
   };
 
   char ValueBuffer[16];
   TftDisplay.setTextDatum(MC_DATUM);
   TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
 
+  for (int Index = 0; Index < 2; Index++) {
+    TftDisplay.fillRect(VoltSlots[Index].X + 10, VoltSlots[Index].Y + 42, MEAS_CARD_W - 20, 30, THEME_PANEL_BLUE);
+    dtostrf(VoltSlots[Index].Val, 1, 2, ValueBuffer);
+    TftDisplay.drawString(ValueBuffer, VoltSlots[Index].X + (MEAS_CARD_W / 2), VoltSlots[Index].Y + 58, 4);
+  }
+
+  struct DualSlot {
+    int   CardX;
+    int   ClearY;
+    int   TextY;
+    float Val;
+  };
+
+  DualSlot DualSlots[4] = {
+    { Col1X, Row2Y + 37, Row2Y + 50, IdcAmpere },
+    { Col1X, Row2Y + 69, Row2Y + 82, VacAmpere },
+    { Col2X, Row2Y + 37, Row2Y + 50, PinWatt   },
+    { Col2X, Row2Y + 69, Row2Y + 82, PoutWatt  }
+  };
+
+  TftDisplay.setTextDatum(MR_DATUM);
   for (int Index = 0; Index < 4; Index++) {
-    TftDisplay.fillRect(Slots[Index].X + 10, Slots[Index].Y + 42, MEAS_CARD_W - 20, 30, THEME_PANEL_BLUE);
-    dtostrf(Slots[Index].Val, 1, 2, ValueBuffer);
-    TftDisplay.drawString(ValueBuffer, Slots[Index].X + (MEAS_CARD_W / 2), Slots[Index].Y + 58, 4);
+    TftDisplay.fillRect(DualSlots[Index].CardX + 46, DualSlots[Index].ClearY, 98, 26, THEME_PANEL_BLUE);
+    dtostrf(DualSlots[Index].Val, 1, 2, ValueBuffer);
+    TftDisplay.drawString(ValueBuffer, DualSlots[Index].CardX + MEAS_CARD_W - 26, DualSlots[Index].TextY, 4);
   }
 }
 
@@ -2435,7 +2501,7 @@ void buildStateJson(char* Buf, size_t BufLen) {
     "\"cfg3\":[[%d,%ld],[%d,%ld],[%d,%ld],[%d,%ld]],"
     "\"cfg1\":[[%d,%ld],[%d,%ld],[%d,%ld]],"
     "\"fout\":%d,\"dir\":%d,\"sstart\":%d,\"brake\":%d,\"vf\":%s,\"chop\":%s,"
-    "\"van\":%.1f,\"vab\":%.1f,\"idc\":%.1f,\"vac\":%.1f,"
+    "\"van\":%.2f,\"vab\":%.2f,\"idc\":%.2f,\"vac\":%.2f,\"pin\":%.2f,\"pout\":%.2f,"
     "\"uart\":%s,\"usb\":%s,\"err\":%s,\"ramp\":\"%s\",\"pct\":%d,\"rev\":%s,\"force\":%d}",
     Running3Ph ? "true" : "false",
     Running1Ph ? "true" : "false",
@@ -2452,7 +2518,7 @@ void buildStateJson(char* Buf, size_t BufLen) {
     OutputFreqHz, PhaseDirection, SoftStartSec, BrakingSec,
     VfModeEnabled ? "true" : "false",
     SquareChopEnabled ? "true" : "false",
-    VanVolt, VabVolt, IdcAmpere, VacAmpere,
+    VanVolt, VabVolt, IdcAmpere, VacAmpere, PinWatt, PoutWatt,
     UartConnected ? "true" : "false",
     RemoteUsbMode ? "true" : "false",
     RemoteSysError ? "true" : "false",

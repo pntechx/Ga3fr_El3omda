@@ -43,7 +43,12 @@ const float VOLTAGE_DIVIDER_RATIO = (100.0f + 10.0f) / 10.0f;
 // معامل معايرة القياس الأساسي (الذي أُخذت به قراءات المعايرة)
 const float VOLTAGE_CAL_FACTOR    = 1.759f;
 const float INV_SQRT3             = 0.57735027f; // 1 / sqrt(3)
+const float SQRT3_VAL             = 1.73205081f; // sqrt(3)
 const float MEAS_EMA_ALPHA        = 0.25f;       // معامل تنعيم EMA لتثبيت القراءة ومنع التذبذب
+const float VDC_BUS_VOLT          = 18.0f;       // جهد دخل الـ DC الثابت (V)
+const float IDC_NO_LOAD_AMP       = 0.16f;       // تيار اللاحمل المسحوب بدون حمل (0.16A => مفاقيد 2.88W)
+const float IDC_DEADBAND_AMP      = 0.02f;       // منطقة ميتة لمنع ضوضاء حساس التيار عند اللاحمل (A)
+const float LOAD_POWER_FACTOR     = 0.95f;       // معامل القدرة للحمل (PF = 0.95)
 
 // =========================================================
 // 2. متغيرات القياسات وحساب الـ RMS
@@ -66,7 +71,9 @@ float RmsVAN = 0.0f;                    // القيمة الفعالة لجهد 
 float VanVolt   = 0.0f;                 // قيمة VAN المرسلة للشاشة (V)
 float VabVolt   = 0.0f;                 // قيمة VAB المرسلة للشاشة (V)
 float IdcAmpere = 0.0f;                 // تيار الدخل DC المقاس عبر INA219 (A)
-float VacAmpere = 0.0f;                 // تيار الخرج AC (محجوز مستقبلاً: 0.0)
+float VacAmpere = 0.0f;                 // تيار الخرج AC المحسوب حسب معامل كل مود (A)
+float PinWatt   = 0.0f;                 // قدرة الدخل المستمرة Pin = 18 * Idc (W)
+float PoutWatt  = 0.0f;                 // قدرة الخرج الفعالة Pout (W)
 
 // =========================================================
 // 3. متغيرات أوضاع التشغيل والتحكم والاتصال
@@ -276,7 +283,10 @@ void printVoltages() {
   Serial.print("VN: ");   Serial.print(RmsVN, 2);  Serial.print(" V  |  ");
   Serial.print("VAB: ");  Serial.print(RmsVAB, 2); Serial.print(" V  |  ");
   Serial.print("VAN: ");  Serial.print(RmsVAN, 2);    Serial.print(" V  |  ");
-  Serial.print("IDC: ");  Serial.print(IdcAmpere, 2); Serial.println(" A");
+  Serial.print("IDC: ");  Serial.print(IdcAmpere, 2); Serial.print(" A  |  ");
+  Serial.print("IAC: ");  Serial.print(VacAmpere, 2); Serial.print(" A  |  ");
+  Serial.print("PIN: ");  Serial.print(PinWatt, 2);   Serial.print(" W  |  ");
+  Serial.print("POUT: "); Serial.print(PoutWatt, 2);  Serial.println(" W");
 }
 
 void printManual() {
@@ -540,9 +550,9 @@ void handleSerial() {
 //    يدير استقبال PING وأوامر CTRL وإرسال الردود وحزم القياسات MEAS
 // =========================================================
 void sendMeasPacket() {
-  char Packet[64];
-  snprintf(Packet, sizeof(Packet), "MEAS,%.2f,%.2f,%.2f,%.2f",
-           VanVolt, VabVolt, IdcAmpere, VacAmpere);
+  char Packet[80];
+  snprintf(Packet, sizeof(Packet), "MEAS,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
+           VanVolt, VabVolt, IdcAmpere, VacAmpere, PinWatt, PoutWatt);
   Serial2.println(Packet);
 }
 
@@ -851,6 +861,99 @@ void applyVoltageCalibration(float RawVab, float RawVan, float &OutVab, float &O
   }
 }
 
+void computeCurrentAndPower(float RawIdc, float MeasVab, float MeasVan, float &OutIdc, float &OutIac, float &OutPin, float &OutPout) {
+  OutIdc = (RawIdc > 0.005f) ? RawIdc : 0.0f;
+  OutPin = VDC_BUS_VOLT * OutIdc;
+
+  bool           LocRunning;
+  bool           LocSinglePh;
+  int            LocSingleMode;
+  uint8_t        LocSingleMask;
+  ModulationMode LocMode;
+  float          LocOutFreq;
+  float          LocModIdx;
+  bool           LocVf;
+  bool           LocSqChop;
+  float          LocRampGain;
+
+  portENTER_CRITICAL(&McpwmMux);
+  LocRunning    = IsRunning;
+  LocSinglePh   = IsSinglePhase;
+  LocSingleMode = SinglePhMode;
+  LocSingleMask = SinglePhMask;
+  LocMode       = CurrentMode;
+  LocOutFreq    = OutputFreq;
+  LocModIdx     = ModIndex;
+  LocVf         = VfModeEnabled;
+  LocSqChop     = SquareChopEnabled;
+  LocRampGain   = RampGain;
+  portEXIT_CRITICAL(&McpwmMux);
+
+  if (!LocRunning) {
+    OutIac  = 0.0f;
+    OutPout = 0.0f;
+    return;
+  }
+
+  // طرح تيار اللاحمل (I_no_load = 0.16A => مفاقيد 2.88W) للحصول على تيار الحمل الصافي
+  float IdcNet = OutIdc - IDC_NO_LOAD_AMP;
+  if (IdcNet < IDC_DEADBAND_AMP) {
+    OutIac  = 0.0f;
+    OutPout = 0.0f;
+    return;
+  }
+
+  float VfScale      = LocVf ? constrain(LocOutFreq / 50.0f, 0.1f, 1.0f) : 1.0f;
+  float EffectiveMod = LocModIdx * VfScale * LocRampGain;
+  float SafeMod      = max(EffectiveMod, 0.15f);
+  float SqScale      = max(LocSqChop ? EffectiveMod : (VfScale * LocRampGain), 0.15f);
+
+  // حساب Iac من Idc_net بضرب كل مود في المعامل الفيزيائي الخاص به (عند PF = 0.95)
+  float ModeFactor = 1.0f;
+  if (!LocSinglePh) {
+    if (LocMode == MODE_SPWM) {
+      ModeFactor = 0.94280904f / (SafeMod * LOAD_POWER_FACTOR);        // (2*sqrt(2)/3) / (m * PF)
+    } else if (LocMode == MODE_SVPWM) {
+      ModeFactor = 0.81649658f / (SafeMod * LOAD_POWER_FACTOR);        // sqrt(2/3) / (m * PF)
+    } else if (LocMode == MODE_SQUARE) {
+      ModeFactor = 0.70710678f / (sqrtf(SqScale) * LOAD_POWER_FACTOR); // (1/sqrt(2)) / (sqrt(d) * PF)
+    } else {
+      ModeFactor = 0.81649658f / (sqrtf(SqScale) * LOAD_POWER_FACTOR); // sqrt(2/3) / (sqrt(d) * PF)
+    }
+  } else {
+    int   LegCount       = ((LocSingleMask & 1) ? 1 : 0) + ((LocSingleMask & 2) ? 1 : 0) + ((LocSingleMask & 4) ? 1 : 0);
+    float HalfBridgeMult = (LegCount == 1) ? 2.0f : 1.0f;
+    if (LocSingleMode == 1 || LocSingleMode == 2) {
+      ModeFactor = (1.41421356f * HalfBridgeMult) / (SafeMod * LOAD_POWER_FACTOR);        // sqrt(2) / (m * PF)
+    } else {
+      ModeFactor = (1.0f * HalfBridgeMult) / (sqrtf(SqScale) * LOAD_POWER_FACTOR);        // 1.0 / (sqrt(d) * PF)
+    }
+  }
+
+  OutIac = ModeFactor * IdcNet;
+
+  // حساب Pout من علاقة الخرج المتردد مع سقف اتزان الطاقة بحيث لا تتخطى (Pin - P_no_load)
+  float MaxNetPower = VDC_BUS_VOLT * IdcNet;
+  float CalcPout    = 0.0f;
+  if (!LocSinglePh) {
+    if (MeasVab > 0.2f) {
+      CalcPout = SQRT3_VAL * MeasVab * OutIac * LOAD_POWER_FACTOR;
+    } else {
+      CalcPout = 0.95f * MaxNetPower;
+    }
+  } else {
+    int   LegCount = ((LocSingleMask & 1) ? 1 : 0) + ((LocSingleMask & 2) ? 1 : 0) + ((LocSingleMask & 4) ? 1 : 0);
+    float VacUsed  = ((LegCount >= 2) && ((LocSingleMask & 0x03) == 0x03)) ? MeasVab : ((LegCount >= 2) ? (2.0f * MeasVan) : MeasVan);
+    if (VacUsed > 0.2f) {
+      CalcPout = VacUsed * OutIac * LOAD_POWER_FACTOR;
+    } else {
+      CalcPout = 0.95f * MaxNetPower;
+    }
+  }
+
+  OutPout = constrain(CalcPout, 0.0f, MaxNetPower);
+}
+
 // =========================================================
 // 9. التهيئة الابتدائية (Setup)
 //    تؤمّن المخارج LOW عند الإقلاع وتهيئ السيريال والـ ADC ووحدة MCPWM0
@@ -993,7 +1096,8 @@ void commsAndMeasTask(void* PvParameters) {
 
         VanVolt   = FiltVan;
         VabVolt   = FiltVab;
-        IdcAmpere = Ina219Ready ? (Ina219.getCurrent_mA() / 1000.0f) : 0.0f;
+        float RawIdc = Ina219Ready ? (Ina219.getCurrent_mA() / 1000.0f) : 0.0f;
+        computeCurrentAndPower(RawIdc, VabVolt, VanVolt, IdcAmpere, VacAmpere, PinWatt, PoutWatt);
         sendMeasPacket();
 
         if (AutoPrint) {
