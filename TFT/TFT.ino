@@ -1442,8 +1442,12 @@ void drawScopePage() {
           }
         } else if (Active1PhMode == MOD_1PH_SQUARE) {
           float Env = (sinf(PhaseRad) >= 0.0f) ? 0.85f : -0.85f;
-          float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-          NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+          if (SquareChopEnabled) {
+            float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+            NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+          } else {
+            NormOut = Env;
+          }
         } else {
           float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
           NormOut = (ModRatio < 0.02f) ? 0.0f : ((RefWave >= Tri) ? 0.90f : -0.90f);
@@ -1479,13 +1483,21 @@ void drawScopePage() {
         } else if (Active3PhMode == MOD_3PH_SQ180) {
           float Deg = (360.0f * Px) / (float)InnerW;
           float Env = (Deg < 60.0f) ? 0.45f : ((Deg < 120.0f) ? 0.90f : ((Deg < 180.0f) ? 0.45f : ((Deg < 240.0f) ? -0.45f : ((Deg < 300.0f) ? -0.90f : -0.45f))));
-          float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-          NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+          if (SquareChopEnabled) {
+            float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+            NormOut = (ModRatio < 0.02f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+          } else {
+            NormOut = Env;
+          }
         } else if (Active3PhMode == MOD_3PH_SQ120) {
           float Deg = (360.0f * Px) / (float)InnerW;
           float Env = (Deg < 120.0f) ? 0.85f : ((Deg < 180.0f) ? 0.0f : ((Deg < 300.0f) ? -0.85f : 0.0f));
-          float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
-          NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+          if (SquareChopEnabled) {
+            float CarrierPhase = fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f);
+            NormOut = (ModRatio < 0.02f || Env == 0.0f) ? 0.0f : ((CarrierPhase < ModRatio) ? Env : 0.0f);
+          } else {
+            NormOut = Env;
+          }
         } else {
           float Ref = ModRatio * sinf(PhaseRad);
           float Tri = 2.0f * fabsf(2.0f * fmodf((CarrierCycles * Px) / (float)InnerW, 1.0f) - 1.0f) - 1.0f;
@@ -1537,9 +1549,17 @@ void drawScopePage() {
       ModeStr = M3[constrain((int)Active3PhMode, 0, 4)];
       SeqStr  = (PhaseDirection == 1) ? "A-B-C" : "A-C-B";
     }
-    if (Cfg.SwitchFreqHz >= 1000) snprintf(FswStr, sizeof(FswStr), "%.1fkHz", Cfg.SwitchFreqHz / 1000.0f);
-    else                          snprintf(FswStr, sizeof(FswStr), "%ldHz", Cfg.SwitchFreqHz);
-    snprintf(MaStr, sizeof(MaStr), "%d%%", Cfg.ModIndex);
+    bool IsPureSqNow = (!SquareChopEnabled) &&
+                       ((Is1Ph && Active1PhMode == MOD_1PH_SQUARE) ||
+                        (!Is1Ph && (Active3PhMode == MOD_3PH_SQ180 || Active3PhMode == MOD_3PH_SQ120)));
+    if (IsPureSqNow) {
+      snprintf(FswStr, sizeof(FswStr), "PURE");
+      snprintf(MaStr, sizeof(MaStr), "100%%");
+    } else {
+      if (Cfg.SwitchFreqHz >= 1000) snprintf(FswStr, sizeof(FswStr), "%.1fkHz", Cfg.SwitchFreqHz / 1000.0f);
+      else                          snprintf(FswStr, sizeof(FswStr), "%ldHz", Cfg.SwitchFreqHz);
+      snprintf(MaStr, sizeof(MaStr), "%d%%", Cfg.ModIndex);
+    }
     snprintf(FoutStr, sizeof(FoutStr), "%dHz", OutputFreqHz);
   }
 
@@ -1849,16 +1869,22 @@ void drawModWaveform(int ModeIdx) {
   }
 }
 
-void drawSingleSliderBox(int BoxX, const char* Title, const char* ValueText, float Ratio) {
+void drawSingleSliderBox(int BoxX, const char* Title, const char* ValueText, float Ratio, bool Enabled = true) {
+  uint16_t BorderCol = Enabled ? THEME_SKY_BLUE : THEME_MUTED_BLUE;
+  uint16_t TitleCol  = Enabled ? THEME_CYAN_LIGHT : THEME_MUTED_BLUE;
+  uint16_t ValCol    = Enabled ? THEME_WHITE : THEME_MUTED_BLUE;
+  uint16_t FillCol   = Enabled ? THEME_BTN_GREEN : THEME_MUTED_BLUE;
+  uint16_t ThumbCol  = Enabled ? THEME_WHITE : THEME_GRAY_BG;
+
   TftDisplay.fillRoundRect(BoxX, MOD_SLIDER_Y, MOD_SLIDER_W, MOD_SLIDER_H, 10, THEME_PANEL_BLUE);
-  TftDisplay.drawRoundRect(BoxX, MOD_SLIDER_Y, MOD_SLIDER_W, MOD_SLIDER_H, 10, THEME_SKY_BLUE);
+  TftDisplay.drawRoundRect(BoxX, MOD_SLIDER_Y, MOD_SLIDER_W, MOD_SLIDER_H, 10, BorderCol);
 
   TftDisplay.setTextDatum(TL_DATUM);
-  TftDisplay.setTextColor(THEME_CYAN_LIGHT, THEME_PANEL_BLUE);
+  TftDisplay.setTextColor(TitleCol, THEME_PANEL_BLUE);
   TftDisplay.drawString(Title, BoxX + 12, MOD_SLIDER_Y + 8, 2);
 
   TftDisplay.setTextDatum(TR_DATUM);
-  TftDisplay.setTextColor(THEME_WHITE, THEME_PANEL_BLUE);
+  TftDisplay.setTextColor(ValCol, THEME_PANEL_BLUE);
   TftDisplay.drawString(ValueText, BoxX + MOD_SLIDER_W - 12, MOD_SLIDER_Y + 8, 2);
 
   int TrackX = BoxX + MOD_TRACK_PAD;
@@ -1869,30 +1895,36 @@ void drawSingleSliderBox(int BoxX, const char* Title, const char* ValueText, flo
   TftDisplay.fillRoundRect(TrackX, MOD_TRACK_Y - 4, MOD_TRACK_W, 8, 4, THEME_BG_DARK);
   // الجزء المملوء
   if (FillW > 4) {
-    TftDisplay.fillRoundRect(TrackX, MOD_TRACK_Y - 4, FillW, 8, 4, THEME_BTN_GREEN);
+    TftDisplay.fillRoundRect(TrackX, MOD_TRACK_Y - 4, FillW, 8, 4, FillCol);
   }
   // مؤشر السلايدر (Thumb)
   int ThumbX = TrackX + FillW;
-  TftDisplay.fillCircle(ThumbX, MOD_TRACK_Y, 9, THEME_WHITE);
-  TftDisplay.drawCircle(ThumbX, MOD_TRACK_Y, 9, THEME_SKY_BLUE);
+  TftDisplay.fillCircle(ThumbX, MOD_TRACK_Y, 9, ThumbCol);
+  TftDisplay.drawCircle(ThumbX, MOD_TRACK_Y, 9, BorderCol);
 }
 
 void drawModSliders(int ModeIdx) {
+  bool IsSquarePage  = (ModeIdx == 2 || ModeIdx == 3 || ModeIdx == 6);
+  bool SlidersActive = (!IsSquarePage) || SquareChopEnabled;
+
   ThreePhaseConfig& Cfg = getModConfig(ModeIdx);
   char ModBuf[16];
-  snprintf(ModBuf, sizeof(ModBuf), "%d%%", Cfg.ModIndex);
+  if (SlidersActive) snprintf(ModBuf, sizeof(ModBuf), "%d%%", Cfg.ModIndex);
+  else               snprintf(ModBuf, sizeof(ModBuf), "PURE");
   float ModRatio = Cfg.ModIndex / 100.0f;
-  drawSingleSliderBox(MOD_SLIDER1_X, "Mod Index", ModBuf, ModRatio);
+  drawSingleSliderBox(MOD_SLIDER1_X, "Mod Index", ModBuf, ModRatio, SlidersActive);
 
   char FreqBuf[16];
   long Freq = Cfg.SwitchFreqHz;
-  if (Freq >= 1000) {
+  if (!SlidersActive) {
+    snprintf(FreqBuf, sizeof(FreqBuf), "OFF");
+  } else if (Freq >= 1000) {
     snprintf(FreqBuf, sizeof(FreqBuf), "%.1f kHz", Freq / 1000.0f);
   } else {
     snprintf(FreqBuf, sizeof(FreqBuf), "%ld Hz", Freq);
   }
   float FreqRatio = (float)(Freq - 100) / (float)(60000 - 100);
-  drawSingleSliderBox(MOD_SLIDER2_X, "Sw. Freq", FreqBuf, FreqRatio);
+  drawSingleSliderBox(MOD_SLIDER2_X, "Sw. Freq", FreqBuf, FreqRatio, SlidersActive);
 }
 
 void drawModDetailPage(PageID Page) {
@@ -2402,7 +2434,7 @@ void buildStateJson(char* Buf, size_t BufLen) {
     "{\"run3\":%s,\"run1\":%s,\"m3\":%d,\"m1\":%d,\"mask1\":%d,"
     "\"cfg3\":[[%d,%ld],[%d,%ld],[%d,%ld],[%d,%ld]],"
     "\"cfg1\":[[%d,%ld],[%d,%ld],[%d,%ld]],"
-    "\"fout\":%d,\"dir\":%d,\"sstart\":%d,\"brake\":%d,\"vf\":%s,"
+    "\"fout\":%d,\"dir\":%d,\"sstart\":%d,\"brake\":%d,\"vf\":%s,\"chop\":%s,"
     "\"van\":%.1f,\"vab\":%.1f,\"idc\":%.1f,\"vac\":%.1f,"
     "\"uart\":%s,\"usb\":%s,\"err\":%s,\"ramp\":\"%s\",\"pct\":%d,\"rev\":%s,\"force\":%d}",
     Running3Ph ? "true" : "false",
@@ -2419,6 +2451,7 @@ void buildStateJson(char* Buf, size_t BufLen) {
     SinglePhConfigs[2].ModIndex, SinglePhConfigs[2].SwitchFreqHz,
     OutputFreqHz, PhaseDirection, SoftStartSec, BrakingSec,
     VfModeEnabled ? "true" : "false",
+    SquareChopEnabled ? "true" : "false",
     VanVolt, VabVolt, IdcAmpere, VacAmpere,
     UartConnected ? "true" : "false",
     RemoteUsbMode ? "true" : "false",
@@ -2633,6 +2666,28 @@ void handleWebCommand(uint8_t ClientNum, const char* Cmd) {
       drawStepCard(ADV_COL1_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Starting", SoftStartSec);
       drawStepCard(ADV_COL2_X, ADV_ROW1_Y, ADV_CARD_W, ADV_CARD1_H, "Braking", BrakingSec);
       drawVfControlCard();
+    }
+    return;
+  }
+
+  if (sscanf(Cmd, "CMD:CHOP:%d", &Val1) == 1) {
+    SquareChopEnabled = (Val1 != 0);
+    markSettingsDirty();
+    if (Running1Ph) {
+      send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+    } else if (Running3Ph || Active3PhMode != MOD_3PH_NONE) {
+      sendControlPacket((Active3PhMode >= 1 && Active3PhMode <= 4) ? (Active3PhMode - 1) : -1);
+    } else if (Active1PhMode != MOD_1PH_NONE) {
+      send1PhControlPacket((Active1PhMode >= 1 && Active1PhMode <= 3) ? (Active1PhMode - 1) : -1);
+    } else {
+      broadcastWebState();
+    }
+    int CurModIdx = getModPageIndex(CurrentPage);
+    if (CurModIdx == 2 || CurModIdx == 3 || CurModIdx == 6) {
+      drawModWaveform(CurModIdx);
+      drawModSliders(CurModIdx);
+    } else if (CurrentPage == PAGE_SCOPE) {
+      drawScopePage();
     }
     return;
   }
@@ -2943,21 +2998,29 @@ void loop() {
             TouchX >= 336 && TouchX <= 466 && TouchY >= 50 && TouchY <= 86) {
           SquareChopEnabled = !SquareChopEnabled;
           markSettingsDirty();
+          bool SentPkt = false;
           if (ActiveModIdx <= 3) {
             if (Active3PhMode == (ThreePhaseSubMode)(ActiveModIdx + 1) && !Running1Ph) {
               sendControlPacket(ActiveModIdx);
+              SentPkt = true;
             }
           } else {
             if (Active1PhMode == (SinglePhaseSubMode)(ActiveModIdx - 3) && !Running3Ph) {
               send1PhControlPacket(ActiveModIdx - 4);
+              SentPkt = true;
             }
           }
+          if (!SentPkt) broadcastWebState();
           drawModWaveform(ActiveModIdx);
+          drawModSliders(ActiveModIdx);
           return;
         }
 
         // 4. فحص السلايدرز داخل صفحات المودات (3Ph و 1Ph)
         if (ActiveModIdx >= 0 && TouchY >= (MOD_SLIDER_Y - 6) && TouchY <= (MOD_SLIDER_Y + MOD_SLIDER_H)) {
+          if ((ActiveModIdx == 2 || ActiveModIdx == 3 || ActiveModIdx == 6) && !SquareChopEnabled) {
+            return; // السلايدرز مقفولة في وضع Pure Square (PWM: OFF)
+          }
           ThreePhaseConfig& Cfg = getModConfig(ActiveModIdx);
           bool Changed = false;
 

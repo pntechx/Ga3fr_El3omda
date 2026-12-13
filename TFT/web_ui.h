@@ -71,7 +71,10 @@ const char WEB_UI_HTML[] PROGMEM = R"rawliteral(
   /* Subpages & Settings */
   .subpage{width:100%;display:flex;flex-direction:column;gap:12px;min-height:0}
   .plot-box{flex:1.4;min-height:220px;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;position:relative}
-  .plot-hdr{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--cyan);font-weight:700;margin-bottom:6px}
+  .plot-hdr{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--cyan);font-weight:700;margin-bottom:6px;gap:8px}
+  .pwm-pill{padding:3px 12px;border-radius:8px;font-size:12px;font-weight:800;color:#fff;cursor:pointer;border:1.5px solid var(--sky);background:var(--muted)}
+  .pwm-pill.on{background:var(--green);border-color:#87F080}
+  .slider-box.disabled{opacity:.45;pointer-events:none;border-color:var(--muted)}
   canvas{width:100%;flex:1;min-height:170px;display:block;background:#071324;border-radius:6px}
   .sliders-row{display:flex;gap:12px;flex-shrink:0}
   .slider-box{flex:1;background:var(--panel);border:1.5px solid var(--sky);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:10px}
@@ -178,7 +181,7 @@ let S = {
   run3:false, run1:false, m3:0, m1:0, mask1:3,
   cfg3:[[80,10000],[80,10000],[100,1000],[100,1000]],
   cfg1:[[80,10000],[80,10000],[100,1000]],
-  fout:50, dir:1, sstart:2, brake:2, vf:false,
+  fout:50, dir:1, sstart:2, brake:2, vf:false, chop:false,
   van:0, vab:0, idc:0, vac:0,
   uart:false, usb:false, err:false, ramp:'IDLE', pct:0, rev:false, force:0
 };
@@ -304,14 +307,17 @@ function drawWaveCanvas(id, idx){
       refW=ref;
       out = m<0.02?0:(ref>=0?(ref>=tri?0.9:0):(-ref>=tri?-0.9:0));
     } else if(idx===6){
-      let env=Math.sin(rad)>=0?0.85:-0.85, cp=(cyc*px/w)%1;
-      out = m<0.02?0:(cp<m?env:0);
+      let env=Math.sin(rad)>=0?0.85:-0.85;
+      if(S.chop){
+        let cp=(cyc*px/w)%1;
+        out = m<0.02?0:(cp<m?env:0);
+      } else { out = env; }
     } else if(idx===2){
       let d=360*px/w, env=d<60?0.45:d<120?0.9:d<180?0.45:d<240?-0.45:d<300?-0.9:-0.45;
-      out = m<0.02?0:(((cyc*px/w)%1)<m?env:0);
+      out = S.chop ? (m<0.02?0:(((cyc*px/w)%1)<m?env:0)) : env;
     } else {
       let d=360*px/w, env=d<120?0.85:d<180?0:d<300?-0.85:0;
-      out = (m<0.02||env===0)?0:(((cyc*px/w)%1)<m?env:0);
+      out = S.chop ? ((m<0.02||env===0)?0:(((cyc*px/w)%1)<m?env:0)) : env;
     }
     let y = mid - out*amp;
     if(px===0) ctx.moveTo(px,y); else ctx.lineTo(px,y);
@@ -452,14 +458,18 @@ function render(){
   }
   if(page.startsWith('M')){
     const idx=parseInt(page.slice(1)); const cfg=idx>=4?S.cfg1[idx-4]:S.cfg3[idx];
-    const fTxt = cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz';
+    const isSq = (idx===2||idx===3||idx===6);
+    const activeSliders = (!isSq) || S.chop;
+    const mTxt = activeSliders ? (cfg[0]+'%') : 'PURE';
+    const fTxt = !activeSliders ? 'OFF' : (cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz');
+    const pwmBtn = isSq ? `<span id="btnChop" class="pwm-pill ${S.chop?'on':''}" onclick="send('CMD:CHOP:${S.chop?0:1}')">PWM: ${S.chop?'ON':'OFF'}</span>` : '';
     b.innerHTML = `<div class="subpage">
-      <div class="plot-box"><div class="plot-hdr"><span>Expected Phase Output (Van)</span></div><canvas id="modC"></canvas></div>
+      <div class="plot-box"><div class="plot-hdr"><span>Expected Phase Output (Van)</span>${pwmBtn}</div><canvas id="modC"></canvas></div>
       <div class="sliders-row">
-        <div class="slider-box"><div class="slider-top"><span>Mod Index</span><span id="lblMod">${cfg[0]}%</span></div>
-          <input id="rngMod" type="range" min="0" max="100" value="${cfg[0]}" ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onModInput(${idx},this.value,document.getElementById('rngFsw').value,false)" onchange="onModInput(${idx},this.value,document.getElementById('rngFsw').value,true)"></div>
-        <div class="slider-box"><div class="slider-top"><span>Sw. Freq</span><span id="lblFsw">${fTxt}</span></div>
-          <input id="rngFsw" type="range" min="100" max="60000" step="100" value="${cfg[1]}" ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onModInput(${idx},document.getElementById('rngMod').value,this.value,false)" onchange="onModInput(${idx},document.getElementById('rngMod').value,this.value,true)"></div>
+        <div id="boxMod" class="slider-box ${activeSliders?'':'disabled'}"><div class="slider-top"><span>Mod Index</span><span id="lblMod">${mTxt}</span></div>
+          <input id="rngMod" type="range" min="0" max="100" value="${cfg[0]}" ${activeSliders?'':'disabled'} ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onModInput(${idx},this.value,document.getElementById('rngFsw').value,false)" onchange="onModInput(${idx},this.value,document.getElementById('rngFsw').value,true)"></div>
+        <div id="boxFsw" class="slider-box ${activeSliders?'':'disabled'}"><div class="slider-top"><span>Sw. Freq</span><span id="lblFsw">${fTxt}</span></div>
+          <input id="rngFsw" type="range" min="100" max="60000" step="100" value="${cfg[1]}" ${activeSliders?'':'disabled'} ontouchstart="dragLockUntil=Date.now()+2000" onmousedown="dragLockUntil=Date.now()+2000" oninput="onModInput(${idx},document.getElementById('rngMod').value,this.value,false)" onchange="onModInput(${idx},document.getElementById('rngMod').value,this.value,true)"></div>
       </div></div>`;
     drawWaveCanvas('modC', idx);
     return;
@@ -529,9 +539,11 @@ function render(){
     const any = S.run3||S.run1, is1 = S.run1;
     const idx = is1?(S.m1>=1?S.m1+3:4):(S.m3>=1?S.m3-1:1);
     const cfg = idx>=4?S.cfg1[idx-4]:S.cfg3[idx];
+    const pureSq = any && !S.chop && ((is1&&S.m1===3)||(!is1&&(S.m3===3||S.m3===4)));
     const modeN = !any?'---':(is1?['None','SPWM','Unipol','Square'][S.m1]:['None','SVM','SPWM','SQ180','SQ120'][S.m3]);
     const topoN = !any?'---':(is1?(((S.mask1&1?1:0)+(S.mask1&2?1:0)+(S.mask1&4?1:0))>=2?'H-Brdg':'Half'):(S.dir===1?'A-B-C':'A-C-B'));
-    const fswN  = !any?'0 Hz':(cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+'kHz':cfg[1]+'Hz');
+    const fswN  = !any?'0 Hz':(pureSq?'PURE':(cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+'kHz':cfg[1]+'Hz'));
+    const maN   = !any?'0%':(pureSq?'100%':(cfg[0]+'%'));
     b.innerHTML = `<div class="scope-wrap">
       <div class="scope-left">
         <div class="plot-hdr"><span>${any?(is1?'Expected 1-Ph Output':'Expected 3-Ph Output'):'Oscilloscope Output'}</span>
@@ -542,7 +554,7 @@ function render(){
         <div class="scope-info">
           <div class="scope-row"><span>Type</span><span>${any?(is1?'1-Ph':'3-Ph'):'---'}</span></div>
           <div class="scope-row"><span>Mode</span><span>${modeN}</span></div>
-          <div class="scope-row"><span>ma</span><span>${any?cfg[0]+'%':'0%'}</span></div>
+          <div class="scope-row"><span>ma</span><span>${maN}</span></div>
           <div class="scope-row"><span>Fsw</span><span>${fswN}</span></div>
           <div class="scope-row"><span>Fout</span><span>${any?S.fout+'Hz':'0 Hz'}</span></div>
           <div class="scope-row"><span>${is1&&any?'Topo':'Seq'}</span><span>${topoN}</span></div>
@@ -588,12 +600,19 @@ function updateUI(){
   }
   if(page.startsWith('M')){
     const idx=parseInt(page.slice(1)), cfg=idx>=4?S.cfg1[idx-4]:S.cfg3[idx];
+    const isSq=(idx===2||idx===3||idx===6), activeSliders=(!isSq)||S.chop;
     const rm=document.getElementById('rngMod'), rf=document.getElementById('rngFsw');
     if(rm && rf){
+      const bc=document.getElementById('btnChop');
+      if(bc){ bc.className='pwm-pill'+(S.chop?' on':''); bc.textContent='PWM: '+(S.chop?'ON':'OFF'); bc.setAttribute('onclick', `send('CMD:CHOP:${S.chop?0:1}')`); }
+      const bm=document.getElementById('boxMod'), bf=document.getElementById('boxFsw');
+      if(bm) bm.className='slider-box'+(activeSliders?'':' disabled');
+      if(bf) bf.className='slider-box'+(activeSliders?'':' disabled');
+      rm.disabled=!activeSliders; rf.disabled=!activeSliders;
       rm.value=cfg[0];
       rf.value=cfg[1];
-      document.getElementById('lblMod').textContent=cfg[0]+'%';
-      document.getElementById('lblFsw').textContent=cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz';
+      document.getElementById('lblMod').textContent=activeSliders?(cfg[0]+'%'):'PURE';
+      document.getElementById('lblFsw').textContent=!activeSliders?'OFF':(cfg[1]>=1000?(cfg[1]/1000).toFixed(1)+' kHz':cfg[1]+' Hz');
       drawWaveCanvas('modC', idx);
       return;
     }

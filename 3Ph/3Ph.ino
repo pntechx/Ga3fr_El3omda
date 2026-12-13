@@ -133,6 +133,15 @@ bool          HasSystemFault  = false;  // وجود خطأ في النظام (أ
 // 4. دوال التحكم في المخارج والـ MCPWM (Start / Stop / Deadtime)
 //    تتحكم في تشغيل وإيقاف البوابات الستة وتطبيق الـ Deadtime بأمان
 // =========================================================
+// حالة كل ذراع (Phase Leg) لمنع أي Shoot-through أو نبضات Deadtime وهمية في الـ Pure Square
+enum PhaseDriveMode : uint8_t {
+  DRIVE_OFF      = 0, // A = LOW,  B = LOW  (High-Z / Float)
+  DRIVE_PWM      = 1, // Complementary PWM + Hardware Deadtime
+  DRIVE_STATIC_H = 2, // A = HIGH, B = LOW  (Pure Square +Vdc بعد مهلة Deadtime)
+  DRIVE_STATIC_L = 3  // A = LOW,  B = HIGH (Pure Square -Vdc بعد مهلة Deadtime)
+};
+PhaseDriveMode PhaseDriveState[3] = { DRIVE_OFF, DRIVE_OFF, DRIVE_OFF };
+
 void stopInverter() {
   portENTER_CRITICAL(&McpwmMux);
   IsRunning = false;
@@ -143,7 +152,8 @@ void stopInverter() {
     mcpwm_deadtime_disable(MCPWM_UNIT_0, Timers[Index]);
     mcpwm_set_signal_low(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_A);
     mcpwm_set_signal_low(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_B);
-    PhaseActive[Index] = false;
+    PhaseActive[Index]     = false;
+    PhaseDriveState[Index] = DRIVE_OFF;
   }
   portEXIT_CRITICAL(&McpwmMux);
   Serial.println("\n>>> INVERTER STOPPED (All 6 Gates LOW) <<<");
@@ -153,10 +163,12 @@ void startInverter() {
   portENTER_CRITICAL(&McpwmMux);
   mcpwm_timer_t Timers[3] = { MCPWM_TIMER_0, MCPWM_TIMER_1, MCPWM_TIMER_2 };
   for (int Index = 0; Index < 3; Index++) {
-    mcpwm_set_duty_type(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
-    mcpwm_set_duty_type(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_B, MCPWM_DUTY_MODE_0);
-    mcpwm_deadtime_enable(MCPWM_UNIT_0, Timers[Index], MCPWM_ACTIVE_HIGH_COMPLIMENT_MODE, DeadtimeVal, DeadtimeVal);
-    PhaseActive[Index] = true;
+    // الإبقاء على البوابتين LOW مبدئياً حتى تحدد أول لفة في loop() الوضع المناسب (PWM أو Pure Static)
+    mcpwm_deadtime_disable(MCPWM_UNIT_0, Timers[Index]);
+    mcpwm_set_signal_low(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_A);
+    mcpwm_set_signal_low(MCPWM_UNIT_0, Timers[Index], MCPWM_OPR_B);
+    PhaseActive[Index]     = false;
+    PhaseDriveState[Index] = DRIVE_OFF;
   }
   IsRunning = true;
   if (SoftStartSec > 0) {
@@ -171,43 +183,77 @@ void startInverter() {
 }
 
 void requestStopInverter() {
-  if (!IsRunning) return;
+  portENTER_CRITICAL(&McpwmMux);
+  if (!IsRunning) {
+    portEXIT_CRITICAL(&McpwmMux);
+    return;
+  }
   if (BrakingSec > 0) {
     RampState = RAMP_BRAKING;
+    portEXIT_CRITICAL(&McpwmMux);
   } else {
+    portEXIT_CRITICAL(&McpwmMux);
     stopInverter();
   }
 }
 
 void applyDeadtime(uint32_t NewDeadtime) {
+  portENTER_CRITICAL(&McpwmMux);
   DeadtimeVal = NewDeadtime;
   if (IsRunning) {
     mcpwm_timer_t Timers[3] = { MCPWM_TIMER_0, MCPWM_TIMER_1, MCPWM_TIMER_2 };
     for (int Index = 0; Index < 3; Index++) {
-      if (PhaseActive[Index]) {
+      if (PhaseDriveState[Index] == DRIVE_PWM) {
         mcpwm_deadtime_enable(MCPWM_UNIT_0, Timers[Index], MCPWM_ACTIVE_HIGH_COMPLIMENT_MODE, DeadtimeVal, DeadtimeVal);
       }
     }
   }
+  portEXIT_CRITICAL(&McpwmMux);
 }
 
-void setPhaseOutput(int PhaseIdx, mcpwm_timer_t Timer, bool Active, float Duty) {
+void setPhaseOutput(int PhaseIdx, mcpwm_timer_t Timer, bool Active, float Duty, bool PureStatic = false) {
   if (!Active) {
-    if (PhaseActive[PhaseIdx]) {
+    if (PhaseDriveState[PhaseIdx] != DRIVE_OFF) {
       mcpwm_deadtime_disable(MCPWM_UNIT_0, Timer);
       mcpwm_set_signal_low(MCPWM_UNIT_0, Timer, MCPWM_OPR_A);
       mcpwm_set_signal_low(MCPWM_UNIT_0, Timer, MCPWM_OPR_B);
-      PhaseActive[PhaseIdx] = false;
+      PhaseActive[PhaseIdx]     = false;
+      PhaseDriveState[PhaseIdx] = DRIVE_OFF;
     }
     return;
   }
 
-  if (!PhaseActive[PhaseIdx]) {
+  // وضع الـ Pure Square الصافي (مع وجود B0515S + TLP لكل موسفت يمكن التوصيل المستمر 100% بأمان تام)
+  if (PureStatic && (Duty >= 99.9f || Duty <= 0.1f)) {
+    PhaseDriveMode Target = (Duty >= 50.0f) ? DRIVE_STATIC_H : DRIVE_STATIC_L;
+    if (PhaseDriveState[PhaseIdx] != Target) {
+      // إغلاق الموسفت العلوي والسفلي معاً أولاً وتطبيق Deadtime حقيقي قبل فتح الطرف الجديد
+      mcpwm_deadtime_disable(MCPWM_UNIT_0, Timer);
+      mcpwm_set_signal_low(MCPWM_UNIT_0, Timer, MCPWM_OPR_A);
+      mcpwm_set_signal_low(MCPWM_UNIT_0, Timer, MCPWM_OPR_B);
+      uint32_t DtUs = max((uint32_t)1, (DeadtimeVal + 9U) / 10U);
+      ets_delay_us(DtUs);
+      if (Target == DRIVE_STATIC_H) {
+        mcpwm_set_signal_high(MCPWM_UNIT_0, Timer, MCPWM_OPR_A);
+      } else {
+        mcpwm_set_signal_high(MCPWM_UNIT_0, Timer, MCPWM_OPR_B);
+      }
+      PhaseActive[PhaseIdx]     = true;
+      PhaseDriveState[PhaseIdx] = Target;
+    }
+    return;
+  }
+
+  // وضع الـ PWM التكميلي: تفعيل بلوك الـ Deadtime أولاً قبل فك إجبار الـ LOW لمنع أي Shoot-through لحظي
+  if (PhaseDriveState[PhaseIdx] != DRIVE_PWM) {
+    mcpwm_set_signal_low(MCPWM_UNIT_0, Timer, MCPWM_OPR_A);
+    mcpwm_set_signal_low(MCPWM_UNIT_0, Timer, MCPWM_OPR_B);
     mcpwm_set_duty(MCPWM_UNIT_0, Timer, MCPWM_OPR_A, Duty);
+    mcpwm_deadtime_enable(MCPWM_UNIT_0, Timer, MCPWM_ACTIVE_HIGH_COMPLIMENT_MODE, DeadtimeVal, DeadtimeVal);
     mcpwm_set_duty_type(MCPWM_UNIT_0, Timer, MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
     mcpwm_set_duty_type(MCPWM_UNIT_0, Timer, MCPWM_OPR_B, MCPWM_DUTY_MODE_0);
-    mcpwm_deadtime_enable(MCPWM_UNIT_0, Timer, MCPWM_ACTIVE_HIGH_COMPLIMENT_MODE, DeadtimeVal, DeadtimeVal);
-    PhaseActive[PhaseIdx] = true;
+    PhaseActive[PhaseIdx]     = true;
+    PhaseDriveState[PhaseIdx] = DRIVE_PWM;
     return;
   }
   mcpwm_set_duty(MCPWM_UNIT_0, Timer, MCPWM_OPR_A, Duty);
@@ -244,6 +290,7 @@ void printManual() {
   Serial.println("            freq 10000 = Sw. Freq 10kHz   (100..100000)");
   Serial.println("            out 50     = Out Freq 50Hz    (1..200)");
   Serial.println("            dead 6     = Deadtime 600ns   (2..50 x100ns)");
+  Serial.println("            chop       = Toggle Square PWM Chop (ON/OFF)");
   Serial.println("            rev        = Reverse Phase Direction");
   Serial.println(" [INFO]     print      = Toggle Auto Voltage Print");
   Serial.println("            status     = Show Current Status");
@@ -252,24 +299,27 @@ void printManual() {
 }
 
 void resetSettingsToDefault() {
-  CurrentMode      = MODE_SPWM;
-  Active3PhMode    = 0;
-  IsSinglePhase    = false;
-  SinglePhMode     = 0;
-  SinglePhMask     = 0x03;
-  SwitchingFreq    = 31250;
+  portENTER_CRITICAL(&McpwmMux);
+  CurrentMode       = MODE_SPWM;
+  Active3PhMode     = 0;
+  IsSinglePhase     = false;
+  SinglePhMode      = 0;
+  SinglePhMask      = 0x03;
+  SwitchingFreq     = 31250;
+  OutputFreq        = 50.0f;
+  ModIndex          = 0.86f;
+  Direction         = 1;
+  PendingDirection  = 1;
+  SoftStartSec      = 2;
+  BrakingSec        = 2;
+  VfModeEnabled     = false;
+  SquareChopEnabled = false;
+  RampGain          = 0.0f;
+  RampState         = RAMP_IDLE;
+  portEXIT_CRITICAL(&McpwmMux);
   mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
   mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
   mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
-  OutputFreq       = 50.0f;
-  ModIndex         = 0.86f;
-  Direction        = 1;
-  PendingDirection = 1;
-  SoftStartSec     = 2;
-  BrakingSec       = 2;
-  VfModeEnabled    = false;
-  RampGain         = 0.0f;
-  RampState        = RAMP_IDLE;
 }
 
 void switchToUsbControl(bool IsForced, const char* Reason) {
@@ -325,7 +375,7 @@ void printStatus() {
   Serial.print("Switching Freq   : "); Serial.print(SwitchingFreq); Serial.println(" Hz (Fsw)");
   Serial.print("Modulation Index : "); Serial.print(ModIndex * 100.0f, 0); Serial.println(" %");
   Serial.print("V/f Mode         : "); Serial.println(VfModeEnabled ? "ON" : "OFF");
-  Serial.print("Square PWM Chop  : "); Serial.println(SquareChopEnabled ? "ON (Mod+Fsw, max 95%)" : "OFF (Pure Square)");
+  Serial.print("Square PWM Chop  : "); Serial.println(SquareChopEnabled ? "ON (Unipolar Mod+Fsw, 0..100%)" : "OFF (Pure Square + Soft Ramp)");
   Serial.print("SoftStart/Brake  : "); Serial.print(SoftStartSec); Serial.print(" s / "); Serial.print(BrakingSec); Serial.println(" s");
   Serial.print("Deadtime         : "); Serial.print(DeadtimeVal * 100); Serial.println(" ns");
   Serial.print("Direction        : "); Serial.println(Direction == 1 ? "FORWARD (A-B-C)" : "REVERSE (A-C-B)");
@@ -370,29 +420,52 @@ void processCommand(String Cmd) {
   String ValStr = Cmd.substring(1);
 
   if (LowerCmd == "spwm" || LowerCmd == "s") {
+    portENTER_CRITICAL(&McpwmMux);
     CurrentMode = MODE_SPWM;
+    portEXIT_CRITICAL(&McpwmMux);
     Serial.println("[CMD] Mode -> SPWM");
     printStatus();
   } else if (LowerCmd == "svpwm" || LowerCmd == "v") {
+    portENTER_CRITICAL(&McpwmMux);
     CurrentMode = MODE_SVPWM;
+    portEXIT_CRITICAL(&McpwmMux);
     Serial.println("[CMD] Mode -> SVPWM (Space Vector Modulation)");
     printStatus();
   } else if (LowerCmd == "sq180" || LowerCmd == "q") {
+    portENTER_CRITICAL(&McpwmMux);
     CurrentMode = MODE_SQUARE;
+    portEXIT_CRITICAL(&McpwmMux);
     Serial.println("[CMD] Mode -> SQUARE WAVE (180 deg)");
     printStatus();
   } else if (LowerCmd == "sq120" || LowerCmd == "w") {
+    portENTER_CRITICAL(&McpwmMux);
     CurrentMode = MODE_SQUARE_120;
+    portEXIT_CRITICAL(&McpwmMux);
     Serial.println("[CMD] Mode -> SQUARE WAVE (120 deg)");
     printStatus();
+  } else if (LowerCmd == "chop") {
+    portENTER_CRITICAL(&McpwmMux);
+    SquareChopEnabled = !SquareChopEnabled;
+    portEXIT_CRITICAL(&McpwmMux);
+    Serial.print("[CMD] Square PWM Chop -> ");
+    Serial.println(SquareChopEnabled ? "ON (Unipolar Mod + Fsw)" : "OFF (Pure Square)");
+    printStatus();
   } else if (LowerCmd == "off" || LowerCmd == "stop" || LowerCmd == "x") {
-    stopInverter();
+    requestStopInverter();
   } else if (LowerCmd == "on" || LowerCmd == "start" || LowerCmd == "o") {
-    if (!IsRunning) startInverter();
+    if (!IsRunning || RampState == RAMP_BRAKING) startInverter();
     else Serial.println("[INFO] Already running.");
   } else if (LowerCmd == "rev" || LowerCmd == "r") {
-    Direction = -Direction;
-    Serial.println(Direction == 1 ? "[CMD] Direction -> FORWARD (A-B-C)" : "[CMD] Direction -> REVERSE (A-C-B)");
+    portENTER_CRITICAL(&McpwmMux);
+    int NewDir = -Direction;
+    PendingDirection = NewDir;
+    if (IsRunning && (BrakingSec > 0 || SoftStartSec > 0)) {
+      RampState = RAMP_REVERSING;
+    } else {
+      Direction = NewDir;
+    }
+    portEXIT_CRITICAL(&McpwmMux);
+    Serial.println(NewDir == 1 ? "[CMD] Direction -> FORWARD (A-B-C)" : "[CMD] Direction -> REVERSE (A-C-B)");
   } else if (LowerCmd == "print" || LowerCmd == "p") {
     AutoPrint = !AutoPrint;
     Serial.print("[CMD] Auto Voltage Print -> "); Serial.println(AutoPrint ? "ON" : "OFF");
@@ -401,7 +474,9 @@ void processCommand(String Cmd) {
     NumStr.trim();
     float NewFreq = NumStr.toFloat();
     if (NewFreq >= 1.0f && NewFreq <= 200.0f) {
+      portENTER_CRITICAL(&McpwmMux);
       OutputFreq = NewFreq;
+      portEXIT_CRITICAL(&McpwmMux);
       Serial.print("[CMD] Output Freq -> "); Serial.print(OutputFreq, 1); Serial.println(" Hz");
     } else {
       Serial.println("[ERR] Invalid! Use 'out 50' (1 to 200 Hz).");
@@ -410,11 +485,13 @@ void processCommand(String Cmd) {
     String NumStr = LowerCmd.startsWith("mod") ? Cmd.substring(3) : ValStr;
     NumStr.trim();
     float NewMod = NumStr.toFloat();
-    if (NewMod >= 10.0f && NewMod <= 100.0f) {
+    if (NewMod >= 0.0f && NewMod <= 100.0f) {
+      portENTER_CRITICAL(&McpwmMux);
       ModIndex = NewMod / 100.0f;
+      portEXIT_CRITICAL(&McpwmMux);
       Serial.print("[CMD] Modulation Index -> "); Serial.print(NewMod, 0); Serial.println(" %");
     } else {
-      Serial.println("[ERR] Invalid! Use 'mod 80' (10 to 100 %).");
+      Serial.println("[ERR] Invalid! Use 'mod 80' (0 to 100 %).");
     }
   } else if (LowerCmd.startsWith("dead") || Key == 'd') {
     String NumStr = LowerCmd.startsWith("dead") ? Cmd.substring(4) : ValStr;
@@ -502,29 +579,26 @@ void handleUart2Line(const char* Line) {
     int Parsed = sscanf(Line + 5, "RUN=%d,MODE=%d,MOD=%d,FREQ=%ld,CHOP=%d",
                         &RunVal, &ModeVal, &ModVal, &FreqVal, &ChopVal);
     if (Parsed >= 4) {
-      if (Parsed == 5) {
-        SquareChopEnabled = (ChopVal != 0);
-      }
       HasUartRx = true;
       LastUartRxTime = millis();
       if (ActiveControl != CTRL_UART2) {
         switchToUart2Control("UART2 CTRL received -> Switched to TFT Control.");
       }
       bool ModeChanged = IsSinglePhase || (Active3PhMode != ModeVal);
+      bool FreqChanged = (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq);
+
+      portENTER_CRITICAL(&McpwmMux);
+      if (Parsed == 5) {
+        SquareChopEnabled = (ChopVal != 0);
+      }
       IsSinglePhase = false;
       Active3PhMode = ModeVal;
-
       if (ModVal >= 0 && ModVal <= 100) {
         ModIndex = ModVal / 100.0f;
       }
-
-      if (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq) {
+      if (FreqChanged) {
         SwitchingFreq = (uint32_t)FreqVal;
-        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
-        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
-        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
       }
-
       if (ModeVal == 1) {
         CurrentMode = MODE_SVPWM;
       } else if (ModeVal == 2) {
@@ -533,6 +607,13 @@ void handleUart2Line(const char* Line) {
         CurrentMode = MODE_SQUARE;
       } else if (ModeVal == 4) {
         CurrentMode = MODE_SQUARE_120;
+      }
+      portEXIT_CRITICAL(&McpwmMux);
+
+      if (FreqChanged) {
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
+        mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
       }
 
       // التشغيل فقط إذا كان RUN=1 ومود مختار (1..4)
@@ -563,9 +644,6 @@ void handleUart2Line(const char* Line) {
     int Parsed = sscanf(Line + 4, "RUN=%d,MODE=%d,MASK=%d,MOD=%d,FREQ=%ld,CHOP=%d",
                         &RunVal, &ModeVal, &MaskVal, &ModVal, &FreqVal, &ChopVal);
     if (Parsed >= 5) {
-      if (Parsed == 6) {
-        SquareChopEnabled = (ChopVal != 0);
-      }
       HasUartRx = true;
       LastUartRxTime = millis();
       if (ActiveControl != CTRL_UART2) {
@@ -574,16 +652,24 @@ void handleUart2Line(const char* Line) {
 
       int  NewSingleMode = constrain(ModeVal, 0, 3);
       bool ModeChanged   = (!IsSinglePhase) || (SinglePhMode != NewSingleMode);
+      bool FreqChanged   = (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq);
+
+      portENTER_CRITICAL(&McpwmMux);
+      if (Parsed == 6) {
+        SquareChopEnabled = (ChopVal != 0);
+      }
       IsSinglePhase = true;
       SinglePhMode  = NewSingleMode;
       SinglePhMask  = (uint8_t)constrain(MaskVal, 0, 7);
-
       if (ModVal >= 0 && ModVal <= 100) {
         ModIndex = ModVal / 100.0f;
       }
-
-      if (FreqVal >= 100 && FreqVal <= 60000 && (uint32_t)FreqVal != SwitchingFreq) {
+      if (FreqChanged) {
         SwitchingFreq = (uint32_t)FreqVal;
+      }
+      portEXIT_CRITICAL(&McpwmMux);
+
+      if (FreqChanged) {
         mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_0, SwitchingFreq);
         mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_1, SwitchingFreq);
         mcpwm_set_frequency(MCPWM_UNIT_0, MCPWM_TIMER_2, SwitchingFreq);
@@ -616,6 +702,7 @@ void handleUart2Line(const char* Line) {
         switchToUart2Control("UART2 SET received -> Switched to TFT Control.");
       }
 
+      portENTER_CRITICAL(&McpwmMux);
       if (NewOutFreq >= 1.0f && NewOutFreq <= 200.0f) {
         OutputFreq = NewOutFreq;
       }
@@ -627,6 +714,7 @@ void handleUart2Line(const char* Line) {
           Direction = NewDir;
         }
       }
+      portEXIT_CRITICAL(&McpwmMux);
 
       Serial2.println("ACK");
     }
@@ -641,9 +729,11 @@ void handleUart2Line(const char* Line) {
     if (sscanf(Line + 4, "START=%d,BRAKE=%d,VF=%d", &NewStart, &NewBrake, &NewVf) == 3) {
       HasUartRx = true;
       LastUartRxTime = millis();
+      portENTER_CRITICAL(&McpwmMux);
       SoftStartSec  = constrain(NewStart, 0, 10);
       BrakingSec    = constrain(NewBrake, 0, 10);
       VfModeEnabled = (NewVf != 0);
+      portEXIT_CRITICAL(&McpwmMux);
       Serial2.println("ACK");
     }
   }
@@ -924,16 +1014,30 @@ void loop() {
   unsigned long NowPwmMicros = micros();
 
   // منع قفزة التعويض عند إعادة التشغيل بعد فترة توقف
-  if ((NowPwmMicros - LastMicros) > 2000UL) {
-    LastMicros = NowPwmMicros - 200UL;
+  if ((NowPwmMicros - LastMicros) > 1000UL) {
+    LastMicros = NowPwmMicros - 50UL;
   }
 
-  // تحديث كل 200 ميكروثانية (معدل تحديث 5kHz)
-  const float StepDt = 0.0002f;             // 200us بالثانية
-  if (NowPwmMicros - LastMicros >= 200) {
-    LastMicros += 200;
+  // تحديث كل 50 ميكروثانية (معدل تحديث 20kHz لتقليل الـ Jitter عند الترددات العالية حتى 200Hz إلى 1.8 درجة فقط)
+  const float StepDt = 0.00005f;            // 50us بالثانية
+  if (NowPwmMicros - LastMicros >= 50) {
+    LastMicros += 50;
 
-    // تحديث حالة الإقلاع والإيقاف التدريجي وعكس الاتجاه
+    // أخذ Snapshot متزامنة من إعدادات التحكم وتحديث حالة الـ Ramp بأمان بين Core 0 و Core 1
+    bool           LocSinglePh;
+    int            LocSingleMode;
+    uint8_t        LocSingleMask;
+    ModulationMode LocMode;
+    float          LocOutFreq;
+    float          LocModIdx;
+    int            LocDir;
+    bool           LocVf;
+    bool           LocSqChop;
+    float          LocRampGain;
+    InverterRampState LocRampState;
+    bool           ShouldStopNow = false;
+
+    portENTER_CRITICAL(&McpwmMux);
     if (RampState == RAMP_STARTING) {
       if (SoftStartSec <= 0) {
         RampGain  = 1.0f;
@@ -947,13 +1051,12 @@ void loop() {
       }
     } else if (RampState == RAMP_BRAKING) {
       if (BrakingSec <= 0) {
-        stopInverter();
-        return;
-      }
-      RampGain -= StepDt / (float)BrakingSec;
-      if (RampGain <= 0.0f) {
-        stopInverter();
-        return;
+        ShouldStopNow = true;
+      } else {
+        RampGain -= StepDt / (float)BrakingSec;
+        if (RampGain <= 0.0f) {
+          ShouldStopNow = true;
+        }
       }
     } else if (RampState == RAMP_REVERSING) {
       if (BrakingSec <= 0) {
@@ -973,14 +1076,35 @@ void loop() {
       }
     }
 
-    float EffectiveMod = ModIndex;
-    if (VfModeEnabled) {
-      EffectiveMod *= constrain(OutputFreq / 50.0f, 0.1f, 1.0f);
+    LocSinglePh   = IsSinglePhase;
+    LocSingleMode = SinglePhMode;
+    LocSingleMask = SinglePhMask;
+    LocMode       = CurrentMode;
+    LocOutFreq    = OutputFreq;
+    LocModIdx     = ModIndex;
+    LocDir        = Direction;
+    LocVf         = VfModeEnabled;
+    LocSqChop     = SquareChopEnabled;
+    LocRampGain   = RampGain;
+    LocRampState  = RampState;
+    portEXIT_CRITICAL(&McpwmMux);
+
+    if (ShouldStopNow) {
+      stopInverter();
+      return;
     }
-    EffectiveMod *= RampGain;
+
+    float VfScale      = LocVf ? constrain(LocOutFreq / 50.0f, 0.1f, 1.0f) : 1.0f;
+    float EffectiveMod = LocModIdx * VfScale * LocRampGain;
+
+    // في وضع Pure Square (PWM: OFF): يدخل التقطيع التدريجي تلقائياً أثناء Soft-Start / Braking / V/f فقط،
+    // وعند الوصول لحالة الثبات الكاملة (RUNNING 100% بدون خفض V/f) يتحول إلى Pure Static Square صافي 100%
+    float PureSquareScale = VfScale * LocRampGain;
+    float SquareDutyPct   = constrain((LocSqChop ? EffectiveMod : PureSquareScale) * 100.0f, 0.0f, 100.0f);
+    bool  UsePureStatic   = (!LocSqChop) && (LocRampState == RAMP_RUNNING) && (PureSquareScale >= 0.999f);
 
     // تحريك الزاوية حسب تردد الخرج والاتجاه
-    PhaseAngle += Direction * (2.0f * PI * OutputFreq * StepDt);
+    PhaseAngle += LocDir * (2.0f * PI * LocOutFreq * StepDt);
     if (PhaseAngle >= 2.0f * PI) PhaseAngle -= 2.0f * PI;
     if (PhaseAngle < 0.0f)       PhaseAngle += 2.0f * PI;
 
@@ -988,10 +1112,11 @@ void loop() {
     float AngB = PhaseAngle - (2.0f * PI / 3.0f); // -120 درجة
     float AngC = PhaseAngle - (4.0f * PI / 3.0f); // -240 درجة
 
-    float DutyA   = 50.0f, DutyB   = 50.0f, DutyC   = 50.0f; // نسب التشغيل (0.0 .. 100.0 %)
-    bool  ActiveA = true,  ActiveB = true,  ActiveC = true;  // تفعيل الفازات
+    float DutyA       = 50.0f, DutyB       = 50.0f, DutyC       = 50.0f; // نسب التشغيل (0.0 .. 100.0 %)
+    bool  ActiveA     = true,  ActiveB     = true,  ActiveC     = true;  // تفعيل الفازات
+    bool  PureStaticMod = false;
 
-    if (IsSinglePhase) {
+    if (LocSinglePh) {
       float* Duties[3]  = { &DutyA, &DutyB, &DutyC };
       bool*  Actives[3] = { &ActiveA, &ActiveB, &ActiveC };
       int Leg1 = -1;
@@ -1000,15 +1125,15 @@ void loop() {
       for (int Idx = 0; Idx < 3; Idx++) {
         *Actives[Idx] = false;
         *Duties[Idx]  = 0.0f;
-        if (SinglePhMask & (1 << Idx)) {
+        if (LocSingleMask & (1 << Idx)) {
           if (Leg1 < 0) Leg1 = Idx;
           else if (Leg2 < 0) Leg2 = Idx;
         }
       }
 
       if (Leg1 >= 0) {
-        float SinVal = sin(PhaseAngle);
-        if (SinglePhMode == 1) {
+        float SinVal = sinf(PhaseAngle);
+        if (LocSingleMode == 1) {
           // Single-Phase Bipolar SPWM
           *Actives[Leg1] = true;
           *Duties[Leg1]  = 50.0f + (50.0f * EffectiveMod * SinVal);
@@ -1016,7 +1141,7 @@ void loop() {
             *Actives[Leg2] = true;
             *Duties[Leg2]  = 50.0f - (50.0f * EffectiveMod * SinVal);
           }
-        } else if (SinglePhMode == 2) {
+        } else if (LocSingleMode == 2) {
           // Single-Phase Unipolar SPWM (3 مستويات في حالة H-Bridge)
           if (Leg2 >= 0) {
             *Actives[Leg1] = true;
@@ -1033,40 +1158,53 @@ void loop() {
             *Duties[Leg1]  = 50.0f + (50.0f * EffectiveMod * SinVal);
           }
         } else {
-          // Single-Phase Square Wave (Pure أو PWM-chopped مع حد أقصى 95% لحماية الـ Bootstrap)
-          if (SquareChopEnabled) {
-            float ChopMod  = min(EffectiveMod, 0.90f);
-            float DutyHigh = 50.0f + (50.0f * ChopMod);
-            float DutyLow  = 50.0f - (50.0f * ChopMod);
-            *Actives[Leg1] = true;
-            *Duties[Leg1]  = (SinVal >= 0.0f) ? DutyHigh : DutyLow;
-            if (Leg2 >= 0) {
-              *Actives[Leg2] = true;
-              *Duties[Leg2]  = (SinVal >= 0.0f) ? DutyLow : DutyHigh;
-            }
-          } else {
+          // Single-Phase Square Wave:
+          // - H-Bridge (فازتين): تقطيع Unipolar نظيف (+Vdc / 0 في النصف الموجب، -Vdc / 0 في النصف السالب، وعند 0% = صفر حقيقي)
+          // - Half-Bridge (فازة واحدة مع النيوترال/منتصف المكثفات): نبضة متماثلة وعند Mod=0% تفصل الفازة (High-Z) بدل تقطيع 50% وهمي
+          PureStaticMod = UsePureStatic;
+          if (UsePureStatic) {
             *Actives[Leg1] = true;
             *Duties[Leg1]  = (SinVal >= 0.0f) ? 100.0f : 0.0f;
             if (Leg2 >= 0) {
               *Actives[Leg2] = true;
               *Duties[Leg2]  = (SinVal >= 0.0f) ? 0.0f : 100.0f;
             }
+          } else if (SquareDutyPct < 0.5f) {
+            *Actives[Leg1] = false;
+            *Duties[Leg1]  = 0.0f;
+            if (Leg2 >= 0) {
+              *Actives[Leg2] = false;
+              *Duties[Leg2]  = 0.0f;
+            }
+          } else if (Leg2 >= 0) {
+            *Actives[Leg1] = true;
+            *Actives[Leg2] = true;
+            if (SinVal >= 0.0f) {
+              *Duties[Leg1] = SquareDutyPct;
+              *Duties[Leg2] = 0.0f;
+            } else {
+              *Duties[Leg1] = 0.0f;
+              *Duties[Leg2] = SquareDutyPct;
+            }
+          } else {
+            *Actives[Leg1] = true;
+            *Duties[Leg1]  = (SinVal >= 0.0f) ? (50.0f + 0.5f * SquareDutyPct) : (50.0f - 0.5f * SquareDutyPct);
           }
         }
       }
-    } else if (CurrentMode == MODE_SPWM) {
+    } else if (LocMode == MODE_SPWM) {
       // SPWM عادي
-      DutyA = 50.0f + (50.0f * EffectiveMod * sin(AngA));
-      DutyB = 50.0f + (50.0f * EffectiveMod * sin(AngB));
-      DutyC = 50.0f + (50.0f * EffectiveMod * sin(AngC));
+      DutyA = 50.0f + (50.0f * EffectiveMod * sinf(AngA));
+      DutyB = 50.0f + (50.0f * EffectiveMod * sinf(AngB));
+      DutyC = 50.0f + (50.0f * EffectiveMod * sinf(AngC));
 
-    } else if (CurrentMode == MODE_SVPWM) {
+    } else if (LocMode == MODE_SVPWM) {
       // SVPWM (Space Vector Modulation باستخدام Min-Max Zero-Sequence Injection)
       // معامل 1.1547 = (2 / sqrt(3)) لاستغلال كامل جهد الـ DC Bus
       const float SvGain = 1.1547005f * EffectiveMod;
-      float Va = SvGain * sin(AngA);
-      float Vb = SvGain * sin(AngB);
-      float Vc = SvGain * sin(AngC);
+      float Va = SvGain * sinf(AngA);
+      float Vb = SvGain * sinf(AngB);
+      float Vc = SvGain * sinf(AngC);
 
       float VMax    = max(Va, max(Vb, Vc));
       float VMin    = min(Va, min(Vb, Vc));
@@ -1076,38 +1214,43 @@ void loop() {
       DutyB = constrain(50.0f + 50.0f * (Vb + VOffset), 0.0f, 100.0f);
       DutyC = constrain(50.0f + 50.0f * (Vc + VOffset), 0.0f, 100.0f);
 
-    } else if (CurrentMode == MODE_SQUARE) {
-      // Square Wave (180-deg): Pure (بدون Fsw/Mod) أو PWM-chopped (مع حد أقصى 95% / أدنى 5% للـ Bootstrap)
-      if (SquareChopEnabled) {
-        float ChopMod  = min(EffectiveMod, 0.90f);
-        float DutyHigh = 50.0f + (50.0f * ChopMod);
-        float DutyLow  = 50.0f - (50.0f * ChopMod);
-        DutyA = (sin(AngA) >= 0.0f) ? DutyHigh : DutyLow;
-        DutyB = (sin(AngB) >= 0.0f) ? DutyHigh : DutyLow;
-        DutyC = (sin(AngC) >= 0.0f) ? DutyHigh : DutyLow;
+    } else if (LocMode == MODE_SQUARE) {
+      // Square Wave (180-deg Six-Step):
+      // تقطيع Unipolar سليم: الفازة الموجبة تُقطَّع بنسبة SquareDutyPct (0..100%) والفازة السالبة ثابتة على 0% (-Vdc)
+      // مما يعطي تقطيعاً بين المتجه الفعال ومتجه الصفر V0(0,0,0) بدون عكس قطبية الفازة، وعند 0% يكون الخرج صفراً حقيقياً
+      PureStaticMod = UsePureStatic;
+      if (SquareDutyPct < 0.5f) {
+        ActiveA = ActiveB = ActiveC = false;
+        DutyA   = DutyB   = DutyC   = 0.0f;
       } else {
-        DutyA = (sin(AngA) >= 0.0f) ? 100.0f : 0.0f;
-        DutyB = (sin(AngB) >= 0.0f) ? 100.0f : 0.0f;
-        DutyC = (sin(AngC) >= 0.0f) ? 100.0f : 0.0f;
+        DutyA = (sinf(AngA) >= 0.0f) ? SquareDutyPct : 0.0f;
+        DutyB = (sinf(AngB) >= 0.0f) ? SquareDutyPct : 0.0f;
+        DutyC = (sinf(AngC) >= 0.0f) ? SquareDutyPct : 0.0f;
       }
 
     } else {
-      // Square Wave (120-deg): Pure (100%) أو PWM-chopped (مع حد أقصى 95% للـ Bootstrap)
+      // Square Wave (120-deg): توصيل 120° موجب + 60° فصل (High-Z) + 120° سالب + 60° فصل (High-Z)
+      // مع وجود B0515S + TLP لكل موسفت يصل الـ Duty إلى 100% كاملة بأمان ويدعم Soft-Start / Braking بنعومة
+      PureStaticMod = UsePureStatic;
       float  Angles[3]  = { wrapAngle2Pi(AngA), wrapAngle2Pi(AngB), wrapAngle2Pi(AngC) };
       float* Duties[3]  = { &DutyA, &DutyB, &DutyC };
       bool*  Actives[3] = { &ActiveA, &ActiveB, &ActiveC };
-      float  ActiveDuty = SquareChopEnabled ? min(100.0f * EffectiveMod, 95.0f) : 100.0f;
 
-      for (int Index = 0; Index < 3; Index++) {
-        if (Angles[Index] < (2.0f * PI / 3.0f)) {
-          *Actives[Index] = true;
-          *Duties[Index]  = ActiveDuty;
-        } else if (Angles[Index] >= PI && Angles[Index] < (5.0f * PI / 3.0f)) {
-          *Actives[Index] = true;
-          *Duties[Index]  = 0.0f;
-        } else {
-          *Actives[Index] = false;
-          *Duties[Index]  = 0.0f;
+      if (SquareDutyPct < 0.5f) {
+        ActiveA = ActiveB = ActiveC = false;
+        DutyA   = DutyB   = DutyC   = 0.0f;
+      } else {
+        for (int Index = 0; Index < 3; Index++) {
+          if (Angles[Index] < (2.0f * PI / 3.0f)) {
+            *Actives[Index] = true;
+            *Duties[Index]  = SquareDutyPct;
+          } else if (Angles[Index] >= PI && Angles[Index] < (5.0f * PI / 3.0f)) {
+            *Actives[Index] = true;
+            *Duties[Index]  = 0.0f;
+          } else {
+            *Actives[Index] = false;
+            *Duties[Index]  = 0.0f;
+          }
         }
       }
     }
@@ -1115,9 +1258,9 @@ void loop() {
     // تحديث مخارج الـ 3 فازات بأمان مع تزامن Core 0
     portENTER_CRITICAL(&McpwmMux);
     if (IsRunning) {
-      setPhaseOutput(0, MCPWM_TIMER_0, ActiveA, DutyA);
-      setPhaseOutput(1, MCPWM_TIMER_1, ActiveB, DutyB);
-      setPhaseOutput(2, MCPWM_TIMER_2, ActiveC, DutyC);
+      setPhaseOutput(0, MCPWM_TIMER_0, ActiveA, DutyA, PureStaticMod);
+      setPhaseOutput(1, MCPWM_TIMER_1, ActiveB, DutyB, PureStaticMod);
+      setPhaseOutput(2, MCPWM_TIMER_2, ActiveC, DutyC, PureStaticMod);
     }
     portEXIT_CRITICAL(&McpwmMux);
   }
